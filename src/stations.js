@@ -45,12 +45,9 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
 
   // platform screen doors: posts, glass, header
   void mPost;
-  // far side: fixed screen doors (another train's platform), posts every 2.4 m
-  add(sweep(path, u0, u1, 2, [[[EDGE + 0.12, PH + 2.25], [EDGE + 0.12, PH + 0.06]]]), mGlass);
+  // screen doors on both platforms, with openings where each direction's train stops
   const mFrame = indoorFlat(new THREE.MeshStandardMaterial({ color: 0x9ea3a8, metalness: 0.8, roughness: 0.3 }), 0.35, 'psdFrame');
-  { const ps = []; for (let u = u0 + 1; u < u1 - 0.5; u += 2.4) ps.push({ u, lat: EDGE + 0.12, h: PH + 1.15, sx: 0.12, sy: 2.25, sz: 0.1 }); G.add(instancesAlong(new THREE.BoxGeometry(1, 1, 1), mFrame, path, ps)); }
-  // our side: screen doors at the train's door positions
-  const psd = psdDoors ? buildPSD(G, path, u0, u1, psdDoors, mGlass, mFrame) : null;
+  const psd = { neg: buildPSD(G, path, u0, u1, psdDoors.neg, mGlass, mFrame, -1), pos: buildPSD(G, path, u0, u1, psdDoors.pos, mGlass, mFrame, 1) };
   add(sweep(path, u0, u1, 2, [
     [[EDGE + 0.035, PH + 2.85], [EDGE + 0.035, PH + 2.42]], [[-EDGE - 0.035, PH + 2.42], [-EDGE - 0.035, PH + 2.85]],
   ], { uScale: 1 / 7 }), mHeader);
@@ -101,19 +98,19 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
 // Platform screen doors on the right of a train stopped with its front at uFront.
 // doors: [{ car, u }] door centres. Returns update(pos[car]) to slide the leaves.
 const OPEN_W = 2.1;
-function buildPSD(G, path, u0, u1, doors, mGlass, mFrame) {
-  const lat = -(EDGE + 0.12), latLeaf = -(EDGE + 0.2);
+function buildPSD(G, path, u0, u1, doors, mGlass, mFrame, sgn) {
+  const lat = sgn * (EDGE + 0.12), latLeaf = sgn * (EDGE + 0.2);
   // fixed glass between openings
   const cuts = doors.map((d) => d.u).sort((a, b) => a - b);
   const segs = []; let a = u0;
   for (const c of cuts) { if (c - OPEN_W / 2 - 0.06 > a + 0.2) segs.push([a, c - OPEN_W / 2 - 0.06]); a = c + OPEN_W / 2 + 0.06; }
   if (u1 > a + 0.2) segs.push([a, u1]);
-  const glass = mergeGeometries(segs.map(([p, q]) => sweep(path, p, q, 1, [[[lat, PH + 0.06], [lat, PH + 2.25]]])));
+  const glass = mergeGeometries(segs.map(([p, q]) => sweep(path, p, q, 1, [sgn < 0 ? [[lat, PH + 0.06], [lat, PH + 2.25]] : [[lat, PH + 2.25], [lat, PH + 0.06]]])));
   const gm = new THREE.Mesh(glass, mGlass); G.add(gm);
   // posts at both sides of every opening and at the ends
   const ps = [];
-  for (const c of cuts) for (const sgn of [-1, 1]) ps.push({ u: c + sgn * (OPEN_W / 2 + 0.06), lat: -(EDGE + 0.12), h: PH + 1.15, sx: 0.12, sy: 2.25, sz: 0.12 });
-  ps.push({ u: u0 + 0.6, lat: -(EDGE + 0.12), h: PH + 1.15, sx: 0.12, sy: 2.25, sz: 0.12 }, { u: u1 - 0.6, lat: -(EDGE + 0.12), h: PH + 1.15, sx: 0.12, sy: 2.25, sz: 0.12 });
+  for (const c of cuts) for (const e of [-1, 1]) ps.push({ u: c + e * (OPEN_W / 2 + 0.06), lat, h: PH + 1.15, sx: 0.12, sy: 2.25, sz: 0.12 });
+  ps.push({ u: u0 + 0.6, lat, h: PH + 1.15, sx: 0.12, sy: 2.25, sz: 0.12 }, { u: u1 - 0.6, lat, h: PH + 1.15, sx: 0.12, sy: 2.25, sz: 0.12 });
   G.add(instancesAlong(new THREE.BoxGeometry(1, 1, 1), mFrame, path, ps));
   // sliding leaves: a steel frame with a glass pane, two per opening
   const LW = OPEN_W / 2, LH = 2.12;
@@ -127,7 +124,7 @@ function buildPSD(G, path, u0, u1, doors, mGlass, mFrame) {
   const lampG = new THREE.BoxGeometry(0.06, 0.05, 0.5);
   const lamps = new THREE.InstancedMesh(lampG, new THREE.MeshBasicMaterial({ color: 0xffffff }), doors.length);
   const M = new THREE.Matrix4(), C = new THREE.Color();
-  doors.forEach((d, i) => { path.matrix(d.u, lat + 0.05, PH + 2.32, M); lamps.setMatrixAt(i, M); lamps.setColorAt(i, C.setHex(0x222222)); });
+  doors.forEach((d, i) => { path.matrix(d.u, lat + sgn * 0.05, PH + 2.32, M); lamps.setMatrixAt(i, M); lamps.setColorAt(i, C.setHex(0x222222)); });
   G.add(lamps);
   let last = null, blink = 0;
   const update = (pos, dt = 0) => {

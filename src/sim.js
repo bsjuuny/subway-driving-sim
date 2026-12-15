@@ -16,15 +16,22 @@ const PLATFORM = 'R';                // both stations have the platform on the t
 export class Run {
   constructor(route, events = () => {}) {
     this.route = route; this.events = events; this.assist = true; this.auto = true; this.rate = 1; this.challenge = false; this.cold = false;
+    this.rain = false; this.eventsOn = true;
     this.stagger = Array.from({ length: CARS }, (_, i) => 0.03 * i + ((i * 7919) % 13) / 13 * 0.22);
     this.reset();
   }
   reset(cold = this.cold) {
     this.cold = cold;
+    // per-run randomness for the unexpected events
+    let seed = (Math.random() * 2 ** 31) | 0;
+    this.rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    this.jam = null; this.jamStuck = false; this.jamDone = false; this.jamT = 0;
+    this.restr = this.eventsOn && this.rnd() < 0.4 ? { at: 260 + this.rnd() * 520, len: 280, v: 25, said: false } : null;
+    this.slipT = 0; this.slideT = 0; this.slips = 0;
     this.s = 0; this.v = 0; this.a = 0; this.dir = 1; this.notch = cold ? -7 : 0; this.request = this.notch; this.carry = 0;
     this.time = 0; this.clock = 0; this.state = 'ready'; this.jerkLoss = 0; this.filtered = 0; this.overspeed = 0;
     this.ebUsed = false; this.assistUsed = false; this.result = null; this.joint = 0; this.atc = false; this.atcCount = 0;
-    this.due = 180;                       // timetable seconds Ichon → Dongjak
+    this.due = (this.route.due || 180) + (this.restr ? 32 : 0);   // timetable seconds, with slack when a delay is coming
     // systems
     this.sys = {
       bat: !cold, key: !cold, pantoCmd: !cold, panto: cold ? 0 : 1, hscb: !cold, siv: cold ? 0 : 1, mr: cold ? 380 : 840, bc: cold ? 300 : 0,
@@ -43,7 +50,18 @@ export class Run {
   // ---------------------------------------------------------------- queries
   get kph() { return this.v * 3.6; }
   get left() { return this.route.stopS - this.s; }
-  get limit() { const l = this.route.limitAt(this.s); return (this.v > 0 ? this.dir : this.rev) < 0 ? Math.min(l, 5) : l; }
+  get limit() { return this.limitAt(this.s); }
+  limitAt(s) {
+    let l = this.route.limitAt(s);
+    const r = this.restr; if (r && r.said && s >= r.at - 20 && s < r.at + r.len) l = Math.min(l, r.v);
+    return (this.v > 0 ? this.dir : this.rev) < 0 ? Math.min(l, 5) : l;
+  }
+  nextLimit() {
+    const r = this.restr;
+    if (r && r.said && this.s < r.at - 20) return { at: r.at - 20, v: r.v };
+    if (r && r.said && this.s < r.at + r.len && this.s >= r.at - 20) { const n = this.route.limitAt(r.at + r.len); return { at: r.at + r.len, v: n }; }
+    return this.route.nextLimit(this.s);
+  }
   get control() { return this.sys.bat && this.sys.key; }
   get doorsClosed() { for (let i = 0; i < CARS; i++) if (this.door.L[i] > 0 || this.door.R[i] > 0) return false; return true; }
   get psdClosed() { for (let i = 0; i < CARS; i++) if (this.psd.pos[i] > 0) return false; return true; }
@@ -63,6 +81,7 @@ export class Run {
     if (!this.airOk) return '공기 압력이 부족해요';
     if (y.eb) return '비상제동이 걸려 있어요';
     if (this.rev === 0) return '방향제어기가 중립이에요';
+    if (this.jamStuck) return `${this.jam + 1}호차 출입문 끼임 — 재개폐(U)하세요`;
     if (!this.doorsClosed) return '출입문이 열려 있어 역행할 수 없어요';
     if (!this.psdClosed) return '스크린도어가 열려 있어 출발할 수 없어요';
     return null;
@@ -144,11 +163,14 @@ export class Run {
     if (this.state === 'ready' && d.cmdR === 1 && this.board < BOARD_MIN) { this.events('msg', `승객이 타는 중이에요 (${Math.ceil(BOARD_MIN - this.board)}초)`); return; }
     if (this.state === 'stopped' && !this.result && d.cmdR === 1 && this.psd.cmd === 1) { this.events('msg', '도착 처리 중이에요'); return; }
     d.cmdL = 0; d.cmdR = 0; d.tL = d.tR = this.clock; this.reopenT = 0;
+    // sometimes a bag or a late passenger keeps a door from shutting
+    if (this.eventsOn && this.state === 'ready' && !this.jamDone && this.jam === null && this.rnd() < 0.3) this.jam = 1 + Math.floor(this.rnd() * 8);
     if (this.psd.cmd) { this.psd.cmd = 0; this.psd.t = this.clock; }
     this.events('doorClose');
   }
   reopen(side) {
     const d = this.door;
+    if (this.jam !== null) { this.jam = null; this.jamStuck = false; this.jamDone = true; }
     if (d['cmd' + side] === 0 && d[side].some((p) => p > 0)) { d['cmd' + side] = 1; d['t' + side] = this.clock; this.reopenT = 2.5; if (this.psd.pos.some((p) => p > 0)) { this.psd.cmd = 1; this.psd.t = this.clock; } this.events('reopen'); }
   }
   // test hook: doors shut and already under way
@@ -176,6 +198,10 @@ export class Run {
       for (let i = 0; i < CARS; i++) {
         if (this.clock - t0 < this.stagger[i]) continue;
         arr[i] = clamp(arr[i] + (cmd ? dt / DOOR_OPEN_T : -dt / DOOR_CLOSE_T), 0, 1);
+        if (side === PLATFORM && !cmd && i === this.jam && arr[i] < 0.14) {
+          arr[i] = 0.14;
+          if (!this.jamStuck) { this.jamStuck = true; this.jamT = 0; this.events('jam', this.jam); this.events('msg', `${this.jam + 1}호차 출입문 끼임! 재개폐(U)로 다시 열었다 닫으세요`); }
+        }
       }
     }
     for (let i = 0; i < CARS; i++) {
@@ -183,6 +209,7 @@ export class Run {
       this.psd.pos[i] = clamp(this.psd.pos[i] + (this.psd.cmd ? dt / PSD_T : -dt / PSD_T), 0, 1);
     }
     if (this.reopenT > 0) { this.reopenT -= dt; if (this.reopenT <= 0) this.closeDoors(); }
+    if (this.jamStuck) this.jamT += dt;
     if (d.cmdR && this.psd.cmd && Math.min(...this.psd.pos) >= 1) this.board += dt;
   }
   // the conductor works the doors in the assisted modes
@@ -193,6 +220,7 @@ export class Run {
     // cold start: once the cab is switched on, open the doors for boarding
     if (this.state === 'ready' && c.phase === 'idle' && this.control && !this.door.cmdR) { this.openDoors(PLATFORM); c.phase = 'board'; }
     if (this.state === 'ready' && c.phase === 'board' && this.board >= BOARD_MIN) { this.closeDoors(); c.phase = 'closing'; c.t = 0; }
+    if (this.state === 'ready' && c.phase === 'closing' && this.jamStuck && this.jamT > 1.6) { this.reopen(PLATFORM); this.events('msg', '차장: 출입문 끼임을 재개폐로 풀었어요'); }
     if (this.state === 'ready' && c.phase === 'closing' && this.doorsClosed && this.psdClosed) { c.phase = 'signal'; c.t = 0; this.events('buzzer'); }
     if (this.state === 'ready' && c.phase === 'signal' && c.t > 1.4) { c.phase = 'go'; c.t = 0; }
     if (this.state === 'stopped' && c.phase !== 'open' && this.stopT > 1.2) {
@@ -210,8 +238,11 @@ export class Run {
     const v = this.v, rem = this.left, limit = this.limit / 3.6;
     const grade = this.route.gradeAt(this.s) * this.dir;
     const resist = 0.012 + 0.000065 * v * v + 9.81 * grade;
-    const maxT = MAX_A * Math.min(1, 12.5 / Math.max(1, v));
+    const maxT = MAX_A * Math.min(1, 12.5 / Math.max(1, v)) * (this.rain ? 0.86 : 1);
     const block = this.powerBlock;
+    // a delay ahead: the ATC code drops for a stretch
+    const rs = this.restr;
+    if (rs && !rs.said && this.state === 'run' && this.s > rs.at - 420) { rs.said = true; this.events('restr'); this.events('msg', `선행 열차 지연 — 앞쪽 ${rs.len}m 구간 ATC 지령속도 ${rs.v}km/h`); }
     // auto driving: hold at the platform until the conductor has given the signal
     let req = this.request;
     if (this.auto) {
@@ -219,7 +250,13 @@ export class Run {
       req = go && !block ? 1 : -4;
     }
     const powered = req > 0 && !block;
-    let u = powered ? req * 0.25 * maxT : req > 0 ? 0 : -BRAKE[-req];
+    // wet rail: wheels can spin under heavy power and slide under heavy braking (manual driving)
+    this.slipT = Math.max(0, this.slipT - dt); this.slideT = Math.max(0, this.slideT - dt);
+    if (this.rain && !this.auto && this.state === 'run') {
+      if (powered && req >= 3 && v < 11 && this.slipT === 0 && this.rnd() < dt * 0.35) { this.slipT = 0.9; this.slips++; this.events('slip'); this.events('msg', '공전! 바퀴가 헛돌아요 — 역행 단계를 낮추세요'); }
+      if (req <= -6 && v > 12 && this.slideT === 0 && this.rnd() < dt * 0.3) { this.slideT = 1.1; this.slips++; this.events('slide'); this.events('msg', '활주! 제동이 덜 들어요 — 제동을 조금 풀었다 다시 거세요'); }
+    }
+    let u = powered ? req * 0.25 * maxT * (this.slipT > 0 ? 0.25 : 1) : req > 0 ? 0 : -BRAKE[-req] * (this.rain ? 0.92 : 1) * (this.slideT > 0 ? 0.6 : 1);
     let a = u - resist;
     const bGoal = 0.72;
     const envelope = Math.sqrt(Math.max(0, 2 * bGoal * (rem - 0.04)));
@@ -229,7 +266,7 @@ export class Run {
       // ATO-like profile toward the due time, limited by the line speed and the braking curve.
       const remainingT = Math.max(8, this.due - this.time);
       let cruise = clamp((rem + v * v / 1.6) / remainingT * 1.12, 6, limit - 0.6);
-      const ahead = this.route.limitAt(this.s + v * v / (2 * 0.6) + 30) / 3.6;
+      const ahead = this.limitAt(this.s + v * v / (2 * 0.6) + 30) / 3.6;
       cruise = Math.min(cruise, ahead + 0.2);
       const env2 = Math.sqrt(Math.max(0, 2 * 0.62 * (rem - v * 0.85 - 0.05)));
       const target = Math.min(cruise, env2 + 0.25);
@@ -296,7 +333,7 @@ export class Run {
     this.result = {
       errCm, late, precision: Math.round(precision), comfort: Math.round(comfort), punct: Math.round(punct), ded, score, judge, grade, overrun,
       atc: this.atcCount, restops: this.restops, wrongSide: this.wrongSide, doorDelay: this.doorDelay, challenge: this.challenge, auto: this.auto,
-      assist: this.assistUsed, time: this.time, cold: this.cold,
+      assist: this.assistUsed, time: this.time, cold: this.cold, slips: this.slips, rain: this.rain, restr: !!this.restr,
     };
     this.events('arrive');
   }

@@ -105,16 +105,16 @@ export function buildInfra(scene, R, T, tier, mods, terrain) {
 
   // ---- viaduct between cut and bridge, and beyond Dongjak to the hill
   const viaStrips = [...boxStrips(-6.0, 6.0, -1.8, -0.42), [[5.8, -0.42], [5.8, 1.0]], [[5.8, 1.0], [6.0, 1.0]], [[-6.0, 1.0], [-5.8, 1.0]], [[-5.8, 1.0], [-5.8, -0.42]]];
-  add(sweep(path, cutU1 - 10, key.bridge0 + 2, 2, viaStrips), mDeck);
-  add(sweep(path, key.dongjak.u1 - 2, key.hillPortal, 2, viaStrips), mDeck);
+  add(sweep(path, cutU1 - 10, key.bridge0, 2, viaStrips), mDeck);
+  add(sweep(path, key.dongjak.u1, key.hillPortal, 2, viaStrips), mDeck);
   const piers = new Beams();
   const pier = (u, w, d) => { const p = path.point(u); const g = terrain.at(p.x, p.z) - 1; if (p.y - 1.8 - g < 0.5) return; piers.add(new THREE.Vector3(p.x, g, p.z), new THREE.Vector3(p.x, p.y - 1.8, p.z), w, d); };
   for (let u = cutU1 + 10; u < key.bridge0; u += 24) pier(u, 6, 1.6);
   for (let u = key.dongjak.u1 + 20; u < key.hillPortal - 10; u += 24) pier(u, 6, 1.6);
 
   // ---- Dongjak Bridge: rail deck along path, road decks along their own lines
-  add(sweep(path, key.bridge0, key.dongjak.u0 + 2, 2, [
-    ...boxStrips(-5.7, 5.7, -1.9, -0.42),
+  add(sweep(path, key.bridge0, key.dongjak.u0, 2, [
+    ...boxStrips(-5.7, 5.7, -1.9, -0.425),
     [[5.6, -0.42], [5.6, 0.9]], [[5.6, 0.9], [5.75, 0.9]], [[-5.75, 0.9], [-5.6, 0.9]], [[-5.6, 0.9], [-5.6, -0.42]],
   ]), mDeck);
   add(sweep(path, key.bridge0, key.dongjak.u0, 4, [...boxStrips(-4.6, -1.6, -3.9, -1.9), ...boxStrips(1.6, 4.6, -3.9, -1.9)]), mGirder);
@@ -136,7 +136,7 @@ export function buildInfra(scene, R, T, tier, mods, terrain) {
     if (st !== null) ranges.push([st, rp.length]);
     const posts = new Beams(); const lampList = [];
     for (const [ua, ub] of ranges) {
-      add(sweep(rp, ua, ub, 4, boxStrips(-7.3, 7.3, -1.8, -0.02)), mDeck);
+      add(sweep(rp, ua, ub, 4, boxStrips(-7.3, 7.3, -1.8, -0.08)), mDeck);
       { const w0 = outer * 7.35, w1 = outer * 9.9; add(sweep(rp, ua, ub, 4, boxStrips(Math.min(w0, w1), Math.max(w0, w1), -1.8, 0.18)), mWalk); }
       for (let u = ua; u < ub; u += 2.5) { const p = rp.point(u, outer * 9.8, 0.18); posts.add(p, p.clone().setY(p.y + 1.2), 0.07, 0.07); }
       for (const h of [0.75, 1.38]) for (let u = ua; u < ub - 10; u += 10) posts.add(rp.point(u, outer * 9.8, h), rp.point(u + 10, outer * 9.8, h), 0.08, 0.08);

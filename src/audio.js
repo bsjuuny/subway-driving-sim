@@ -103,6 +103,15 @@ export class Sound {
     const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1500; f.connect(this.bus);
     for (const fr of [349, 440, 523]) this.tone(fr, t, 0.9, 0.05, 'sawtooth', f);
   }
+  rain(level) {
+    if (!this.ctx) return;
+    if (!this.rainG) {
+      this.rainG = this.ctx.createGain(); this.rainG.gain.value = 0;
+      const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2600; bp.Q.value = 0.4;
+      const s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; s.start(); s.connect(bp); bp.connect(this.rainG); this.rainG.connect(this.bus);
+    }
+    this.rainG.gain.setTargetAtTime(level * 0.16, this.ctx.currentTime, 0.4);
+  }
   compressor(level) { if (!this.ctx) return; if (!this.comp) { this.comp = this.ctx.createGain(); this.comp.gain.value = 0; const lf = this.ctx.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 160; const s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; s.start(); s.connect(lf); lf.connect(this.comp); this.comp.connect(this.bus); } this.comp.gain.setTargetAtTime(level * 0.25, this.ctx.currentTime, 0.3); }
   chime() {
     if (!this.ctx) return;

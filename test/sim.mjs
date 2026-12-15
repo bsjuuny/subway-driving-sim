@@ -51,3 +51,27 @@ const until = (r, cond, max = 900) => { let t = 0; while (!cond() && t < max) { 
   r.setReverser(1); r.openDoors('L'); r.closeDoors(); until(r, () => r.doorsClosed, 5); r.openDoors('R'); until(r, () => r.state === 'done', 10);
   log('CHALLENGE-COLD', r); console.log('  msgs:', msgs.slice(0, 12).join(' / '));
 }
+
+// 4) events: forced door jam handled by the conductor, forced jam by the player, rain slips counted
+{
+  const msgs = []; const r = new Run(R, (e, x) => { if (e === 'msg') msgs.push(x); });
+  r.reset(false); r.setAuto(true); r.jam = 3; r.restr = null; r.due = 180;
+  until(r, () => r.state === 'done');
+  log('JAM-CONDUCTOR', r); console.log('  msgs:', msgs.join(' / '));
+  const m2 = []; const p = new Run(R, (e, x) => { if (e === 'msg') m2.push(x); }); p.challenge = true; p.assist = false; p.reset(false); p.setAuto(false);
+  until(p, () => p.board >= 6.1, 20); p.jam = 5; p.closeDoors(); until(p, () => p.jamStuck, 6);
+  console.log('  stuck:', p.jamStuck, 'block:', p.powerBlock);
+  p.reopen('R'); until(p, () => p.doorsClosed && p.psdClosed, 12); console.log('  after reopen closed:', p.doorsClosed, 'block:', p.powerBlock);
+  const w = new Run(R, () => {}); w.rain = true; w.challenge = true; w.assist = false; w.reset(false); w.setAuto(false); w.skipToRun(); w.restr = null;
+  let t = 0; w.command(4); while (t < 60) { w.tick(1 / 60); t += 1 / 60; if (w.kph > 60) w.command(-7); }
+  console.log('  rain slips/slides in 60 s of hard driving:', w.slips);
+}
+
+// 5) the other direction: Dongjak -> Ichon
+{
+  const { reverseRoute } = await import('../src/route.js');
+  const RR = reverseRoute(R);
+  const r = new Run(RR, () => {}); r.eventsOn = false; r.reset(false); r.setAuto(true);
+  until(r, () => r.state === 'done');
+  log('REVERSE', r); console.log('  stopS', RR.stopS.toFixed(1), 'limits at 0/300/1500/2500:', [0, 300, 1500, 2500].map((x) => RR.limitAt(x)).join('/'));
+}

@@ -80,3 +80,16 @@ export function bridgeRoads(R, terrain) {
   }
   return out;
 }
+
+// The same line driven the other way: Dongjak -> Ichon on the other track.
+// s is metres from the Dongjak start; u = s0 - s along the path.
+export function reverseRoute(R) {
+  const { path, key } = R;
+  const s0 = key.dongjak.u0 + (key.dongjak.u1 - key.dongjakStop);
+  const uStop = key.ichon.u0 + (key.ichon.u1 - key.ichonStop);
+  const fs = (s) => s0 - s - R.s0;
+  const limitAt = (s) => R.limitAt(fs(s));
+  const gradeAt = (s) => -R.gradeAt(fs(s));
+  const nextLimit = (s) => { const cur = limitAt(s); for (let d = 5; d < 3200; d += 5) { const v = limitAt(s + d); if (v !== cur) return { at: s + d, v }; } return null; };
+  return { path, key, s0, limitAt, gradeAt, nextLimit, stopS: s0 - uStop, dir: -1, due: 188 };
+}

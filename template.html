@@ -33,7 +33,9 @@ button,select{font:inherit;color:inherit}
 
 <style>
 #start{position:fixed;inset:0;z-index:15;display:flex;align-items:flex-end;padding:clamp(16px,4vw,48px);padding-bottom:max(clamp(16px,4vw,48px),env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(7,9,13,0) 30%,rgba(7,9,13,.86) 100%)}
-#start .in{max-width:640px}
+#start{overflow-y:auto;flex-direction:column;align-items:stretch}
+#start .in{max-width:640px;margin-top:auto}
+@media (max-width:720px){#start .keys{display:none}#start h2{font-size:34px}#start p{margin-bottom:14px}}
 .badge{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--line);color:#fff;font-weight:900;font-size:16px;flex:none}
 .kicker{display:flex;gap:10px;align-items:center;color:var(--dim);font-size:14px;margin-bottom:10px}
 #start h2{font-size:clamp(34px,7vw,52px);line-height:1.05;margin:0 0 12px;font-weight:900;letter-spacing:-.02em}
@@ -52,11 +54,19 @@ button,select{font:inherit;color:inherit}
 </style>
 <div id="start" hidden><div class="in">
   <div class="kicker"><span class="badge">4</span>서울 지하철 4호선 · 431 동작 방면</div>
-  <h2>이촌역을 출발해<br>동작대교로</h2>
-  <p>지하 이촌역에서 출발해 터널을 빠져나오면 해 질 녘 한강 위 동작대교가 펼쳐집니다. 동작역 정지선에 맞춰 세워 보세요.</p>
+  <h2 id="startTitle">이촌역을 출발해<br>동작대교로</h2>
+  <p id="startDesc">지하 이촌역에서 출발해 터널을 빠져나오면 한강 위 동작대교가 펼쳐집니다. 동작역 정지선에 맞춰 세워 보세요.</p>
   <div class="row"><button class="btn primary" id="btnChal">도전 모드</button><button class="btn" id="btnDrive">직접 운전 (정차 보조)</button><button class="btn" id="btnWatch">자동 운전으로 감상</button></div>
+  <div class="opts">
+    <label>방향 <select id="dirSel"><option value="fwd">이촌 → 동작</option><option value="rev">동작 → 이촌</option></select></label>
+    <label>시간 <select id="timeSel"><option value="dusk">해 질 녘</option><option value="day">낮</option><option value="night">밤</option></select></label>
+    <label>날씨 <select id="wxSel"><option value="dry">맑음</option><option value="rain">비</option></select></label>
+    <label class="chk"><input type="checkbox" id="evtChk" checked> 돌발 상황</label>
+  </div>
+  <button class="btn ghost" id="btnTut">처음이라면 · 따라 하며 배우기</button>
+  <div id="records"></div>
   <label class="coldOpt"><input type="checkbox" id="coldStart"> 기동부터 하기 <small>배터리 · 운전실 키 · 판토그래프 · 주차단기 · 제동 시험 · 주차제동 완해 · 방향제어기 (도전·직접 운전)</small></label>
-  <p class="mode-note"><b>도전 모드</b>는 「전차로 GO!」처럼 보조 없이 직접 세워요. 제한속도를 넘으면 ATC가 울리고 제동이 걸리며, 정지선 오차와 정시 도착으로 등급이 매겨져요. 출입문과 스크린도어도 직접 열고 닫아요. 정위치(±60cm)를 벗어나면 스크린도어가 열리지 않아요.</p>
+  <p class="mode-note"><b>돌발 상황</b>을 켜면 출입문 끼임, 선행 열차 지연에 따른 ATC 감속이 가끔 생기고, 비 오는 날에는 바퀴가 헛돌거나 미끄러질 수 있어요.<br><b>도전 모드</b>는 「전차로 GO!」처럼 보조 없이 직접 세워요. 제한속도를 넘으면 ATC가 울리고 제동이 걸리며, 정지선 오차와 정시 도착으로 등급이 매겨져요. 출입문과 스크린도어도 직접 열고 닫아요. 정위치(±60cm)를 벗어나면 스크린도어가 열리지 않아요.</p>
   <div class="keys"><b>W</b><b>S</b> 가속·제동 &nbsp; <b>Space</b> 중립 &nbsp; <b>E</b> 비상제동 &nbsp; <b>P</b> 우측 문 열림 &nbsp; <b>Q</b> 좌측 문 열림 &nbsp; <b>X</b> 문 닫힘 &nbsp; <b>U</b> 재개폐 &nbsp; <b>1</b><b>2</b><b>3</b> 방향 후·중·전 &nbsp; <b>F</b> 기적 &nbsp; <b>G</b> 운전대 패널 &nbsp; <b>V</b> 시점 &nbsp; 운전실의 버튼·레버는 직접 눌러도 돼요</div>
   <div class="note">화질 <span id="qualityNow"></span> · 지도 데이터 © <a href="https://www.openstreetmap.org/copyright" style="color:inherit">OpenStreetMap 기여자</a> (ODbL). 선로 높이와 구조물 세부는 게임에 맞게 단순화했습니다.</div>
 </div></div>
@@ -176,10 +186,25 @@ body.auto #doorBar{opacity:.35}
 .coldOpt{display:block;margin:10px 0 4px;font-weight:600;cursor:pointer}.coldOpt small{display:block;color:var(--dim);font-weight:500;margin:2px 0 0 24px}
 canvas.over{cursor:pointer}
 @media (max-width:720px){#doorBar{bottom:auto;top:34%;left:max(10px,env(safe-area-inset-left));transform:none;flex-direction:column;gap:6px}.dbtn.sm{width:54px;height:44px}#toast{bottom:auto;top:40%}#hint{top:30%;font-size:13px}}
+.opts{display:flex;flex-wrap:wrap;gap:8px 14px;margin:14px 0 6px;align-items:center}
+.opts label{display:flex;gap:6px;align-items:center;font-weight:600;font-size:14px}
+.opts select{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:6px 8px;font:inherit;font-weight:600}
+.opts select option{color:#000}
+.opts .chk{cursor:pointer}
+.btn.ghost{background:transparent;border:1px dashed rgba(255,255,255,.35);margin:6px 0 2px}
+#records{font-size:13px;color:var(--dim);margin:6px 0 0;min-height:1em}
+#records b{color:#fff}
+#resBest{font-size:14px;color:var(--dim);margin:-6px 0 10px}
+#resBest .new{color:#ffd23f;font-weight:800}
+#tut{left:50%;transform:translateX(-50%);top:calc(max(12px,env(safe-area-inset-top)) + 84px);width:min(620px,92vw);padding:12px 14px;display:flex;gap:12px;align-items:center;border:1px solid rgba(58,208,255,.5)}
+#tut .tt{flex:1;font-size:15px;line-height:1.45}#tut .tt b{color:var(--line);margin-right:8px}
+#tut .tb{display:flex;flex-direction:column;gap:6px}#tut .tb .btn{padding:6px 12px;min-height:34px;font-size:13px}
+body.tut #coach,body.tut #hint{display:none!important}
+@media (max-width:720px){#tut{top:calc(max(12px,env(safe-area-inset-top)) + 150px);font-size:13px}#tut .tt{font-size:13px}}
 </style>
 <div class="hud panel" id="tl">
-  <div class="route"><span class="badge">4</span>이촌 → 동작</div>
-  <div class="next">다음 역 <span>동작</span> · <span id="dist">-</span></div>
+  <div class="route"><span class="badge">4</span><span id="routeTxt">이촌 → 동작</span></div>
+  <div class="next">다음 역 <span id="nextSt">동작</span> · <span id="dist">-</span></div>
   <div class="sub"><span id="clock">17:12:30</span> · <span id="due">출발 대기</span></div>
 </div>
 <div class="hud" id="tr">
@@ -210,9 +235,10 @@ canvas.over{cursor:pointer}
 </div>
 <div class="hud panel" id="chal" hidden><span>도착 예정까지</span><b id="cdown">2:30</b><span>남은 거리</span><b id="cdist">-</b></div>
 <div class="hud" id="warn" hidden>제한속도 초과</div>
-<div class="hud panel" id="coach" hidden><b>직접 운전</b> ▲ 가속 · ▼ 제동 · N 중립 버튼, 오른쪽 레버, 또는 키보드 <kbd>W</kbd>/<kbd>S</kbd>(↑/↓) · <kbd>Space</kbd> 중립 · <kbd>E</kbd> 비상제동<br>속도계 옆 노란 숫자(제한속도)를 넘지 않게 달리고, 동작역 정지선에 맞춰 세워 보세요.<br>출입문 <kbd>P</kbd> 오른쪽 열기 · <kbd>X</kbd> 닫기 · <kbd>G</kbd> 운전대 패널 · 운전실의 버튼과 레버는 직접 눌러도 돼요</div>
+<div class="hud panel" id="coach" hidden><b>직접 운전</b> ▲ 가속 · ▼ 제동 · N 중립 버튼, 오른쪽 레버, 또는 키보드 <kbd>W</kbd>/<kbd>S</kbd>(↑/↓) · <kbd>Space</kbd> 중립 · <kbd>E</kbd> 비상제동<br>속도계 옆 노란 숫자(제한속도)를 넘지 않게 달리고, 도착역 정지선에 맞춰 세워 보세요.<br>출입문 <kbd>P</kbd> 오른쪽 열기 · <kbd>X</kbd> 닫기 · <kbd>G</kbd> 운전대 패널 · 운전실의 버튼과 레버는 직접 눌러도 돼요</div>
 <div class="hud panel" id="stopBar" hidden><div id="stopTxt"></div><div class="scale"><div id="stopMark"></div></div></div>
 <div class="hud panel" id="hint" hidden></div>
+<div class="hud panel" id="tut" hidden><div class="tt"><b id="tutStep"></b><span id="tutText"></span></div><div class="tb"><button class="btn" id="tutNext">다음</button><button class="btn" id="tutStop">그만하기</button></div></div>
 <div class="hud" id="doorBar">
   <button class="dbtn sm" id="dOpenL" aria-label="좌측 출입문 열림">◀<small>좌 열림</small></button>
   <button class="dbtn sm cl" id="dClose" aria-label="출입문 닫힘">▶◀<small>닫힘</small></button>
@@ -252,7 +278,7 @@ canvas.over{cursor:pointer}
 
 <div id="result" hidden><div class="panel card">
   <div id="resGrade">-</div>
-  <h3>동작역 도착</h3>
+  <h3 id="resTitle">동작역 도착</h3><div id="resBest"></div>
   <div id="resJudge"></div>
   <div><span id="resScore">0</span> 점</div>
   <dl><dt>정차 오차</dt><dd><span id="resErr"></span> · <span id="resErrNote"></span></dd><dt>소요 시간</dt><dd><span id="resTime"></span> · <span id="resLate"></span></dd><dt>승차감</dt><dd id="resComfort"></dd><dt>ATC 제동</dt><dd id="resAtc"></dd><dt>출입문 취급</dt><dd id="resDoor"></dd></dl>

@@ -9,28 +9,51 @@ export function sunVector(elevDeg) {
   return new THREE.Vector3(SUN_AZ.x * Math.cos(e), Math.sin(e), SUN_AZ.z * Math.cos(e));
 }
 
+// Time of day and weather. Each preset sets the sky model, the sun (or moon) light,
+// ambient, fog and how strongly city windows glow; exposure targets live with the camera code.
+export const PRESETS = {
+  dusk: { sky: { sun: 2.6, turbidity: 3.2, rayleigh: 2.2, mie: 0.0045, g: 0.82 }, light: { elev: 7, color: 0xffa765, i: 5.5 }, hemi: [0x9aa8cc, 0x3b3431, 1.7], fog: [0x6f6a7c, 0.00019], env: 0.55, win: 1.5, out: 0.52, cab: 0.26, head: 50, label: '해 질 녘' },
+  day: { sky: { sun: 40, turbidity: 2.4, rayleigh: 1.1, mie: 0.004, g: 0.8 }, light: { elev: 40, color: 0xfff1de, i: 3.0 }, hemi: [0xbcd4f2, 0x5a5146, 1.1], fog: [0xa9b9c9, 0.00014], env: 0.7, win: 0.05, out: 0.2, cab: 0.22, head: 0, label: '낮' },
+  night: { sky: { sun: -9, turbidity: 2, rayleigh: 0.5, mie: 0.003, g: 0.8 }, light: { elev: 34, color: 0x8ea2d8, i: 0.32 }, hemi: [0x2a3550, 0x0d0b0b, 0.55], fog: [0x0c0f17, 0.0002], env: 0.22, win: 2.6, out: 1.05, cab: 0.12, head: 130, label: '밤' },
+};
+const RAIN = { turbidity: 9, rayleigh: 0.7, clouds: [0.92, 0.85], light: 0.35, hemi: 0.75, fog: [0x5d636b, 2.6], env: 0.75 };
+
 export function buildSky(scene, renderer) {
-  const skyU = (s) => {
-    const u = s.material.uniforms;
-    u.turbidity.value = 3.2; u.rayleigh.value = 2.2; u.mieCoefficient.value = 0.0045; u.mieDirectionalG.value = 0.82;
-    u.cloudCoverage.value = 0.38; u.cloudDensity.value = 0.42; u.cloudElevation.value = 0.55; u.cloudScale.value = 0.00025;
-    u.sunPosition.value.copy(sunVector(2.6));
-  };
-  const sky = new Sky(); sky.scale.setScalar(14000); skyU(sky); scene.add(sky);
-  // Environment map from the same sky for reflections and ambient.
-  const envScene = new THREE.Scene(); const envSky = new Sky(); envSky.scale.setScalar(50); skyU(envSky);
+  const sky = new Sky(); sky.scale.setScalar(14000); scene.add(sky);
+  const envScene = new THREE.Scene(); const envSky = new Sky(); envSky.scale.setScalar(50);
   envSky.material.uniforms.showSunDisc.value = 0; envScene.add(envSky);
-  const pm = new THREE.PMREMGenerator(renderer);
-  const env = pm.fromScene(envScene, 0.02, 0.1, 200).texture;
-  scene.environment = env; scene.environmentIntensity = 0.55;
-  pm.dispose();
   scene.fog = new THREE.FogExp2(0x6f6a7c, 0.00019);
   const hemi = new THREE.HemisphereLight(0x9aa8cc, 0x3b3431, 1.7);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffa765, 5.5);
   sun.position.copy(sunVector(7)).multiplyScalar(600);
   scene.add(sun, sun.target);
-  return { sky, sun, hemi };
+  const sunDir = sunVector(7);
+  let envTex = null;
+  const set = (name, rain) => {
+    const P = PRESETS[name] || PRESETS.dusk;
+    for (const s of [sky, envSky]) {
+      const u = s.material.uniforms;
+      u.turbidity.value = rain ? RAIN.turbidity : P.sky.turbidity; u.rayleigh.value = rain ? RAIN.rayleigh : P.sky.rayleigh;
+      u.mieCoefficient.value = P.sky.mie; u.mieDirectionalG.value = P.sky.g;
+      if (u.cloudCoverage) { u.cloudCoverage.value = rain ? RAIN.clouds[0] : 0.38; u.cloudDensity.value = rain ? RAIN.clouds[1] : 0.42; u.cloudElevation.value = 0.55; u.cloudScale.value = 0.00025; }
+      u.sunPosition.value.copy(sunVector(P.sky.sun));
+    }
+    sky.material.uniforms.showSunDisc.value = rain || name === 'night' ? 0 : 1;
+    const pm = new THREE.PMREMGenerator(renderer);
+    const next = pm.fromScene(envScene, 0.02, 0.1, 200).texture; pm.dispose();
+    if (envTex) envTex.dispose(); envTex = next;
+    scene.environment = envTex; scene.environmentIntensity = P.env * (rain ? RAIN.env : 1);
+    scene.fog.color.setHex(rain ? RAIN.fog[0] : P.fog[0]);
+    if (rain && name === 'night') scene.fog.color.multiplyScalar(0.25);
+    scene.fog.density = P.fog[1] * (rain ? RAIN.fog[1] : 1);
+    hemi.color.setHex(P.hemi[0]); hemi.groundColor.setHex(P.hemi[1]); hemi.intensity = P.hemi[2] * (rain ? RAIN.hemi : 1);
+    sun.color.setHex(P.light.color); sun.intensity = P.light.i * (rain ? RAIN.light : 1);
+    sunDir.copy(sunVector(P.light.elev));
+    return P;
+  };
+  set('dusk', false);
+  return { sky, sun, hemi, set, sunDir };
 }
 
 function terrainMaterial(T, mask) {
@@ -241,8 +264,8 @@ export function buildCity(scene, city, terrain, density) {
   }
   cm.count = k; cm.instanceMatrix.needsUpdate = true; cm.computeBoundingSphere(); cm.castShadow = true; cm.receiveShadow = true; scene.add(cm);
   // sparse generic blocks beyond the mapped area
-  buildFarCity(scene, terrain, density);
-  return { uWin };
+  const far = buildFarCity(scene, terrain, density);
+  return { uWin, uWinFar: far.uWin };
 }
 
 function buildFarCity(scene, terrain, density) {
@@ -273,6 +296,7 @@ function buildFarCity(scene, terrain, density) {
   const mesh = new THREE.InstancedMesh(geo, mat, list.length); const m = new THREE.Matrix4();
   list.forEach(([x, z, w, d, h], i) => { m.makeScale(w, h, d); m.setPosition(x, terrain.at(x, z) - 0.5, z); mesh.setMatrixAt(i, m); });
   mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); scene.add(mesh);
+  return { uWin };
 }
 
 // Trees in woods and parks (instanced, low poly).

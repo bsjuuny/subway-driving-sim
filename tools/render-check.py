@@ -1,6 +1,7 @@
 import sys, json, time
 from playwright.sync_api import sync_playwright
-url = 'http://127.0.0.1:8765/csp.html'
+import os
+url = os.environ.get('URL', 'http://127.0.0.1:8765/csp.html')
 plan = json.loads(sys.argv[1]) if len(sys.argv) > 1 else []
 w, h = (int(x) for x in (sys.argv[2] if len(sys.argv) > 2 else '1280x720').split('x'))
 quality = sys.argv[3] if len(sys.argv) > 3 else 'mid'

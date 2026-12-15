@@ -86,7 +86,7 @@ function cloneCar(src, repl, role) {
 export function buildTrain(scene, kit, opt) {
   const group = new THREE.Group(); scene.add(group);
   const cars = [];
-  const dest = destBoard(opt.dest);
+  let dest = destBoard(opt.dest); const boards = [];
   for (let i = 0; i < 10; i++) {
     const holder = new THREE.Group(); holder.matrixAutoUpdate = false;
     let car;
@@ -95,7 +95,7 @@ export function buildTrain(scene, kit, opt) {
     else car = cloneCar(kit.mid, kit.repl, 'mid');
     if (i === 0 || i === 9) {
       const b = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.17), new THREE.MeshBasicMaterial({ map: dest, color: i === 0 ? 0xffffff : 0x222222 }));
-      b.position.set(0, 3.5, 9.33); b.rotation.x = -0.6; car.add(b);
+      b.position.set(0, 3.5, 9.33); b.rotation.x = -0.6; car.add(b); boards.push(b.material);
     }
     if ((i === 0 || i === 9) && kit.wiper) car.add(kit.wiper.clone(true));
     holder.add(car); group.add(holder); cars.push(holder);
@@ -132,7 +132,8 @@ export function buildTrain(scene, kit, opt) {
     for (const lm of leaves) lm.instanceMatrix.needsUpdate = true;
   };
   void R;
-  return { group, cars, updateDoors, wiper: cars[0].children[0].getObjectByName('wiper') };
+  const setDest = (t) => { const old = dest; dest = destBoard(t); for (const m of boards) { m.map = dest; m.needsUpdate = true; } old.dispose(); };
+  return { group, cars, updateDoors, setDest, wiper: cars[0].children[0].getObjectByName('wiper') };
 }
 const DOORS = [-7.2, -2.4, 2.4, 7.2], DOORS_LEAD = [-7.2, -2.4, 2.4, 6.1];
 // door centres along the train for car i, measured back from the front of the train (metres)
@@ -262,7 +263,7 @@ export function buildCab(kit) {
     if (y.bat) {
       c.fillStyle = '#071019'; c.fillRect(0, 0, 512, 256);
       c.fillStyle = '#0f2a3d'; c.fillRect(0, 0, 512, 32);
-      c.fillStyle = '#cfe6f5'; c.font = `600 18px ${FONT}`; c.textAlign = 'left'; c.fillText(y.key ? 'TCMS · 4호선 오이도행' : 'TCMS · 운전실 미선택', 12, 22);
+      c.fillStyle = '#cfe6f5'; c.font = `600 18px ${FONT}`; c.textAlign = 'left'; c.fillText(y.key ? `TCMS · 4호선 ${st.dest || '오이도'}행` : 'TCMS · 운전실 미선택', 12, 22);
       c.textAlign = 'right'; c.fillText(st.clock, 500, 22);
       c.textAlign = 'center';
       for (let i = 0; i < 10; i++) {

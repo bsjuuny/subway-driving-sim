@@ -7,9 +7,11 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { N8AOPass } from 'n8ao';
 import { loadAssets, bakedMaterial, prepLightmap } from './modules.js';
-import { buildRoute, Terrain } from './route.js';
+import { buildRoute, reverseRoute, Terrain } from './route.js';
 import { makeTextures } from './textures.js';
-import { buildSky, buildTerrain, buildWater, buildCity, buildTrees, buildMountains, buildRiverside, cutMask, sunVector } from './world.js';
+import { buildSky, buildTerrain, buildWater, buildCity, buildTrees, buildMountains, buildRiverside, cutMask, PRESETS } from './world.js';
+import { buildRain, buildDroplets } from './weather.js';
+import { buildPassengers } from './passengers.js';
 import { buildInfra, TRACK, makeFleet } from './infra.js';
 import { buildStation } from './stations.js';
 import { buildTrain, placeTrain, buildCab, makeTrainKit, doorOffsets, interiorLight } from './train.js';
@@ -58,19 +60,27 @@ async function main() {
   const canvas = $('world');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: tier === 'low', powerPreference: 'high-performance' });
   const baseDpr = Math.min(window.devicePixelRatio || 1, q.dpr);
-  let scale = 1;
+  let scale = 1, shadowTexel = 0.1;
   renderer.setPixelRatio(baseDpr);
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
   renderer.shadowMap.enabled = q.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 30000);
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.3, 13000);   // tight near/far keeps distant depth stable (no z-fighting shimmer)
   const T = makeTextures(renderer.capabilities.getMaxAnisotropy());
-  const A = await loadAssets('assets/', (p) => progress(0.08 + p * 0.3, '지도·모델·구운 조명 불러오는 중'));
+  const A = await loadAssets('assets/', (p, n, t) => progress(0.08 + p * 0.3, `지도·모델 불러오는 중 · ${(n / 1048576).toFixed(1)} / ${(t / 1048576).toFixed(1)} MB`));
   const city = A.get('city.json');
   const terrain = new Terrain(city, A.get('terrain.png').image);
   const R = buildRoute(city);
   const { path, key, s0 } = R;
+  const RR = reverseRoute(R);
+  // two directions on the two tracks. s runs from the departure stop; u = s0 + dir * s along the path.
+  const DIRS = {
+    fwd: { key: 'fwd', dir: 1, lat: -TRACK, s0: R.s0, route: R, from: '이촌', to: '동작', dest: '오이도', oppDest: '진접', label: '이촌 → 동작' },
+    rev: { key: 'rev', dir: -1, lat: TRACK, s0: RR.s0, route: RR, from: '동작', to: '이촌', dest: '진접', oppDest: '오이도', label: '동작 → 이촌' },
+  };
+  let D = DIRS.fwd;
+  const uOf = (sv) => D.s0 + D.dir * sv;
   const LMK = Math.PI;
   const detailFor = (name) => name.startsWith('t_') && !name.includes('lamp') && !name.includes('rail') && !name.includes('cable') ? T.detail
     : name === 's_platform' ? T.granite : name === 's_trackway' ? T.detail : null;
@@ -83,10 +93,14 @@ async function main() {
   await frame(); progress(0.4, '하늘과 한강 만드는 중');
 
   const sky = buildSky(scene, renderer);
-  const sunDir = sunVector(7);
+  const sunDir = sky.sunDir;
+  const lightX = new THREE.Vector3(), lightY = new THREE.Vector3();
+  const lightAxes = () => { lightX.set(0, 1, 0).cross(sunDir).normalize(); lightY.copy(sunDir).cross(lightX).normalize(); };
+  lightAxes();
   if (q.shadows) {
     const s = sky.sun; s.castShadow = true; s.shadow.mapSize.set(tier === 'high' ? 4096 : 2048, tier === 'high' ? 4096 : 2048);
     Object.assign(s.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 20, far: 1600 });
+    shadowTexel = 220 / s.shadow.mapSize.x;
     s.shadow.bias = -0.0004; s.shadow.normalBias = 0.6;
   }
   const mask = cutMask(path, key.portal - 2, key.cutEnd + 32, 6.4);
@@ -94,16 +108,22 @@ async function main() {
   const water = buildWater(scene, T, tier, sunDir, city, terrain);
   buildMountains(scene);
   await frame(); progress(0.3, '강변 도시 짓는 중');
-  buildCity(scene, city, terrain, q.density);
+  const cityW = buildCity(scene, city, terrain, q.density);
   buildTrees(scene, city, tier);
   const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), makeFleet, tier);
   await frame(); progress(0.45, '선로와 동작대교 놓는 중');
   const infra = buildInfra(scene, R, T, tier, mods, terrain);
   await frame(); progress(0.6, '이촌역과 동작역 만드는 중');
   const offs = doorOffsets();
-  const psdAt = (uf) => offs.map((o) => ({ car: o.car, u: uf - o.off }));
-  const ichon = buildStation(scene, path, key.ichon.u0, key.ichon.u1, { name: '이촌', roman: 'Ichon', num: 430, prev: '신용산', next: '동작' }, T, tier, mods.ichon, psdAt(s0));
-  const dongjak = buildStation(scene, path, key.dongjak.u0, key.dongjak.u1, { name: '동작', roman: 'Dongjak', num: 431, prev: '이촌', next: '총신대입구(이수)', elevated: true, bright: 1.7 }, T, tier, mods.dongjak, psdAt(s0 + R.stopS));
+  const psdF = (uf) => offs.map((o) => ({ car: o.car, u: uf - o.off }));     // forward train, front at uf
+  const psdR = (uf) => offs.map((o) => ({ car: o.car, u: uf + o.off }));     // reverse train, front at uf
+  const doorsAt = {
+    ichon: { neg: psdF(s0), pos: psdR(RR.s0 - RR.stopS) },
+    dongjak: { neg: psdF(s0 + R.stopS), pos: psdR(RR.s0) },
+  };
+  const ichon = buildStation(scene, path, key.ichon.u0, key.ichon.u1, { name: '이촌', roman: 'Ichon', num: 430, prev: '신용산', next: '동작' }, T, tier, mods.ichon, doorsAt.ichon);
+  const dongjak = buildStation(scene, path, key.dongjak.u0, key.dongjak.u1, { name: '동작', roman: 'Dongjak', num: 431, prev: '이촌', next: '총신대입구(이수)', elevated: true, bright: 1.7 }, T, tier, mods.dongjak, doorsAt.dongjak);
+  for (const st of [ichon, dongjak]) { st.psd.neg.update(null); st.psd.pos.update(null); }
   const stationLights = [...ichon.lights, ...dongjak.lights];
   await frame(); progress(0.72, '전동차 준비 중');
   const own = buildTrain(scene, kit, { dest: '오이도', tier });
@@ -111,6 +131,39 @@ async function main() {
   opp.group.visible = false;
   const cab = buildCab(kit); scene.add(cab.group);
   const head = new THREE.SpotLight(0xfff4e0, 0, 260, 0.34, 0.75, 1.5); scene.add(head, head.target);
+  const rain = buildRain(scene, tier);
+  const drops = buildDroplets(cab.group);
+  const pax = buildPassengers(scene, path, tier);
+  // time of day and weather
+  let ENV = { time: 'dusk', rain: false, P: PRESETS.dusk };
+  const applyEnv = (time, wet) => {
+    const P = sky.set(time, wet); ENV = { time, rain: wet, P };
+    lightAxes();
+    cityW.uWin.value = P.win * (wet ? 1.15 : 1); cityW.uWinFar.value = P.win * 0.8;
+    const wu = water.water.material.uniforms;
+    if (wu && wu.sunDirection) { wu.sunDirection.value.copy(sunDir); wu.sunColor.value.setHex(P.light.color); }
+    run.rain = wet;
+  };
+  // the stations and platforms for the chosen direction
+  const stationSet = () => {
+    const sgn = D.dir > 0 ? -1 : 1, side = D.dir > 0 ? 'neg' : 'pos', other = D.dir > 0 ? 'pos' : 'neg';
+    const [a, b] = D.dir > 0 ? [ichon, dongjak] : [dongjak, ichon];
+    const [an, bn] = D.dir > 0 ? ['ichon', 'dongjak'] : ['dongjak', 'ichon'];
+    return {
+      start: { st: a, side, role: 'start', sgn, doors: doorsAt[an][side], u0: a.u0, u1: a.u1 },
+      end: { st: b, side, role: 'end', sgn, doors: doorsAt[bn][side], u0: b.u0, u1: b.u1 },
+      others: [{ role: 'other', sgn: -sgn, doors: doorsAt.ichon[other], u0: ichon.u0, u1: ichon.u1 }, { role: 'other', sgn: -sgn, doors: doorsAt.dongjak[other], u0: dongjak.u0, u1: dongjak.u1 }],
+    };
+  };
+  let SS = null;
+  const setupDirection = () => {
+    run.route = D.route;
+    own.setDest(D.dest); opp.setDest(D.oppDest);
+    for (const st of [ichon, dongjak]) { st.psd.neg.update(null); st.psd.pos.update(null); }
+    SS = stationSet();
+    pax.setup([SS.start, SS.end, ...SS.others]);
+    $('routeTxt').textContent = D.label; $('nextSt').textContent = D.to; $('resTitle').textContent = `${D.to}역 도착`;
+  };
 
   // ------------------------------------------------------------ simulation
   const sound = new Sound();
@@ -132,7 +185,7 @@ async function main() {
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     composer = new EffectComposer(renderer, rt);
     ao = new N8AOPass(scene, camera, 512, 512);
-    Object.assign(ao.configuration, { aoRadius: 1.6, distanceFalloff: 0.8, intensity: 2.2, gammaCorrection: false, halfRes: tier !== 'high', aoSamples: tier === 'high' ? 16 : 8, denoiseSamples: tier === 'high' ? 8 : 4 });
+    Object.assign(ao.configuration, { aoRadius: 1.6, distanceFalloff: 0.8, intensity: 2.0, gammaCorrection: false, halfRes: tier !== 'high', depthAwareUpsampling: true, aoSamples: tier === 'high' ? 16 : 12, denoiseSamples: tier === 'high' ? 8 : 6, denoiseRadius: 12 });
     composer.addPass(ao);
     void RenderPass;
     bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.4, 1.05);
@@ -255,6 +308,7 @@ async function main() {
   $('bBrk').onclick = press(() => run.step(-1));
   $('bNeu').onclick = press(() => run.command(0));
   $('bEB').onclick = press(() => act('eb'));
+  setupDirection();
   // ------------------------------------------------------------ cab controls (3D, panel, door bar)
   let atcAck = 0;
   const act = (name) => {
@@ -269,7 +323,7 @@ async function main() {
       case 'horn': sound.horn(); break;
       case 'eb': if (run.sys.eb) run.command(-7); else run.command(-8); break;
       case 'atcack': atcAck = 6; toast('ATC 경보 확인'); break;
-      case 'bcast': sound.chime(); toast(run.state === 'run' ? '안내방송: 다음 역은 동작역입니다' : '안내방송: 출입문 닫습니다'); break;
+      case 'bcast': sound.chime(); toast(run.state === 'run' ? `안내방송: 다음 역은 ${D.to}역입니다` : '안내방송: 출입문 닫습니다'); break;
       case 'buzzer': sound.buzzer(); break;
       case 'rev-1': run.setReverser(-1); break;
       case 'rev0': run.setReverser(0); break;
@@ -346,17 +400,76 @@ async function main() {
 
   // ------------------------------------------------------------ start / result
   let started = false;
-  const begin = (auto, challenge = false) => {
+  const begin = (auto, challenge = false, tutorial = false) => {
     started = true; $('start').hidden = true; document.body.classList.add('running');
-    sound.start(); run.challenge = challenge; run.reset(!auto && $('coldStart').checked); run.assist = challenge ? false : $('assist').checked; run.setAuto(auto); syncMode(); syncPanel();
+    D = DIRS[tutorial ? 'fwd' : $('dirSel').value] || DIRS.fwd;
+    applyEnv(tutorial ? 'dusk' : $('timeSel').value, !tutorial && $('wxSel').value === 'rain');
+    run.eventsOn = !tutorial && $('evtChk').checked;
+    setupDirection(); oppState.spawned = false; opp.group.visible = false;
+    run.mode = tutorial ? 'tut' : challenge ? 'chal' : auto ? 'watch' : 'drive';
+    sound.start(); run.challenge = challenge; run.reset(!auto && !tutorial && $('coldStart').checked); run.assist = challenge ? false : tutorial ? true : $('assist').checked; run.setAuto(auto); syncMode(); syncPanel();
+    tut.on = tutorial; tut.i = 0; document.body.classList.toggle('tut', tutorial); $('tut').hidden = !tutorial;
     document.body.classList.toggle('challenge', challenge); $('chal').hidden = !challenge;
     canvas.focus({ preventScroll: true });
     if (!auto) { $('coach').hidden = false; clearTimeout(begin.t); begin.t = setTimeout(() => { $('coach').hidden = true; }, 12000); }
   };
   $('btnWatch').onclick = () => begin(true);
+  $('btnTut').onclick = () => { begin.shown = performance.now(); begin(false, false, true); };
   $('btnDrive').onclick = () => { begin.shown = performance.now(); begin(false); };
   $('btnChal').onclick = () => { begin.shown = performance.now(); begin(false, true); };
-  const restart = () => { const ch = run.challenge, wasAuto = run.auto && !ch && !run.cold; run.reset(); if (ch) { run.assist = false; run.setAuto(false); } else run.setAuto(wasAuto); oppState.spawned = false; opp.group.visible = false; $('result').hidden = true; syncMode(); syncPanel(); };
+  const restart = () => {
+    const ch = run.challenge, wasAuto = run.auto && !ch && !run.cold;
+    run.reset(); if (ch) { run.assist = false; run.setAuto(false); } else run.setAuto(wasAuto);
+    oppState.spawned = false; opp.group.visible = false; $('result').hidden = true;
+    pax.setup([SS.start, SS.end, ...SS.others]); for (const st of [ichon, dongjak]) { st.psd.neg.update(null); st.psd.pos.update(null); }
+    if (tut.on) { tut.i = 0; $('tut').hidden = false; }
+    syncMode(); syncPanel();
+  };
+  // ------------------------------------------------------------ best records (kept on this device)
+  const REC_KEY = 'l4.records.v1';
+  const loadRec = () => { try { return JSON.parse(localStorage.getItem(REC_KEY) || '{}'); } catch { return {}; } };
+  const saveRec = (r) => { try { localStorage.setItem(REC_KEY, JSON.stringify(r)); } catch { /* storage unavailable */ } };
+  const MODE_NAME = { chal: '도전', drive: '직접 운전', watch: '자동', tut: '연습' };
+  const showRecords = () => {
+    const rec = loadRec(), d = $('dirSel').value, parts = [];
+    for (const m of ['chal', 'drive']) { const x = rec[`${m}|${d}`]; if (x) parts.push(`${MODE_NAME[m]} <b>${x.grade} ${x.score}점</b> (오차 ${Math.abs(x.err)}cm)`); }
+    $('records').innerHTML = parts.length ? '내 최고 기록 · ' + parts.join(' · ') : '';
+  };
+  const startText = () => {
+    const rev = $('dirSel').value === 'rev';
+    $('startTitle').innerHTML = rev ? '동작역을 출발해<br>이촌역으로' : '이촌역을 출발해<br>동작대교로';
+    $('startDesc').textContent = rev ? '한강 위 동작역에서 출발해 동작대교를 건너 터널로 들어가 지하 이촌역에 섭니다. 이촌역 정지선에 맞춰 세워 보세요.' : '지하 이촌역에서 출발해 터널을 빠져나오면 한강 위 동작대교가 펼쳐집니다. 동작역 정지선에 맞춰 세워 보세요.';
+  };
+  $('dirSel').onchange = () => { showRecords(); startText(); }; showRecords();
+  const recordResult = (r) => {
+    if (run.mode === 'watch' || run.mode === 'tut') { $('resBest').textContent = ''; return; }
+    const rec = loadRec(), k = `${run.mode}|${D.key}`, old = rec[k];
+    const better = !old || r.score > old.score || (r.score === old.score && Math.abs(r.errCm) < Math.abs(old.err));
+    if (better) { rec[k] = { score: r.score, grade: r.grade, err: r.errCm, time: Math.round(r.time), at: Date.now(), n: (old?.n || 0) + 1 }; } else { old.n = (old.n || 0) + 1; }
+    saveRec(rec);
+    $('resBest').innerHTML = better ? (old ? `<span class="new">최고 기록 갱신!</span> 이전 ${old.grade} ${old.score}점` : '<span class="new">첫 기록!</span>') : `최고 기록 ${old.grade} ${old.score}점 (오차 ${Math.abs(old.err)}cm)`;
+    showRecords();
+  };
+  // ------------------------------------------------------------ guided practice
+  const tut = { on: false, i: 0 };
+  const TUT = [
+    ['운전실을 둘러보세요. 화면을 끌면 시선이 움직여요.', () => Math.abs(view.yaw) > 0.35 || Math.abs(view.pitch + 0.03) > 0.18],
+    ['왼쪽의 주간제어기가 가속·제동 레버예요. 지금은 차장이 승객을 태우고 문을 닫고 있어요. 기다리세요.', () => run.conductor.phase === 'signal' || run.conductor.phase === 'go'],
+    ['부저 두 번이 출발 신호예요. W(또는 ▲)를 두 번 눌러 P2로 출발하세요.', () => run.state === 'run' && run.v > 1],
+    ['속도계의 노란 눈금이 제한속도예요. 넘으면 ATC가 제동을 걸어요. Space(N)로 가속을 멈출 수 있어요.', () => run.s > 260],
+    ['제한속도가 바뀌는 곳 앞에서는 왼쪽 아래에 "몇 m 앞 몇 km/h"가 떠요. 미리 S(▼)로 줄이세요.', () => run.s > 1000],
+    ['터널을 나오면 동작대교예요. 경치를 즐기며 제한속도 아래로 달려요.', () => run.left < 520],
+    ['화면 아래 막대가 정지선까지 남은 거리예요. B3~B5로 줄이면 정차 보조가 마지막을 맞춰 줘요.', () => run.state === 'stopped' || run.state === 'done'],
+    ['정차! 차장이 오른쪽 문을 열어요. 도전 모드에서는 P로 직접 열고, ±60cm 안에 세워야 스크린도어가 열려요.', () => run.state === 'done'],
+  ];
+  const tutUpdate = () => {
+    if (!tut.on) return;
+    if (tut.i < TUT.length && TUT[tut.i][1]()) { tut.i++; sound.click(); }
+    if (tut.i >= TUT.length) { $('tutStep').textContent = '끝'; $('tutText').textContent = '연습 끝! 이제 도전 모드에 도전해 보세요.'; return; }
+    $('tutStep').textContent = `${tut.i + 1}/${TUT.length}`; $('tutText').textContent = TUT[tut.i][0];
+  };
+  $('tutNext').onclick = () => { if (tut.i < TUT.length) tut.i++; tutUpdate(); };
+  $('tutStop').onclick = () => { tut.on = false; $('tut').hidden = true; document.body.classList.remove('tut'); };
   function showResult() {
     const r = run.result; if (!r) return;
     const err = r.errCm; const late = r.late;
@@ -376,23 +489,27 @@ async function main() {
     if (r.challenge && r.doorDelay !== null) dn.push(`정차 후 ${r.doorDelay.toFixed(1)}초에 개방`);
     $('resDoor').textContent = dn.length ? dn.join(' · ') : r.challenge ? '-' : '차장이 취급';
     if (r.overrun) $('resErrNote').textContent = '정지선을 3m 넘게 지나쳤다가 맞춤';
+    recordResult(r);
     $('result').hidden = false;
   }
 
   // ------------------------------------------------------------ opposite train
   const oppState = { spawned: false, u: 0, v: 17.5 };
-  const sMid = (key.bridge0 + key.bridge1) / 2 - s0;
+  const uMid = (key.bridge0 + key.bridge1) / 2;
   const updateOpp = (dt) => {
+    const od = -D.dir, sMid = Math.abs(uMid - D.s0);
     if (!oppState.spawned && run.s > 230 && run.s < sMid - 150) {
       const eta = (sMid - run.s) / 19.5;
-      oppState.u = Math.min(key.end - 30, s0 + sMid + oppState.v * eta); oppState.spawned = true; opp.group.visible = true;
+      oppState.u = THREE.MathUtils.clamp(uMid - od * oppState.v * eta, key.tunnel0 + 210, key.end - 30); oppState.spawned = true; opp.group.visible = true;
     }
     if (!oppState.spawned) return 0;
-    oppState.u -= oppState.v * dt * run.rate;
-    if (oppState.u + 200 < key.tunnel0 + 5 || oppState.u + 200 < run.s + s0 - 600) { opp.group.visible = false; return 0; }
-    placeTrain(opp, path, oppState.u, TRACK, -1);
-    const ourF = run.s + s0, a0 = Math.max(ourF - 200, oppState.u), a1 = Math.min(ourF, oppState.u + 200);
-    const overlap = a1 - a0;
+    oppState.u += od * oppState.v * dt * run.rate;
+    const ourU = uOf(run.s), rel = (oppState.u - ourU) * D.dir;   // opp front, in our travel axis (ahead > 0)
+    const gone = rel + 200 < -600 || (od < 0 && oppState.u + 200 < key.tunnel0 + 5) || (od > 0 && oppState.u - 200 > key.end - 5);
+    if (gone) { opp.group.visible = false; return 0; }
+    placeTrain(opp, path, oppState.u, -D.lat, od);
+    // our train covers [-200, 0] and theirs [rel, rel + 200] on that axis
+    const overlap = Math.min(0, rel + 200) - Math.max(-200, rel);
     return overlap > 0 ? 1 : Math.exp(overlap / 25);
   };
 
@@ -466,7 +583,7 @@ async function main() {
       $('stopMark').style.left = `${50 - f * 48}%`;
       $('stopTxt').textContent = rem >= 0 ? `정지선까지 ${fmtM(rem)}` : `정지선 ${fmtM(rem)} 지남`;
     }
-    const nl = R.nextLimit(run.s); const show = nl && nl.at - run.s < 400 && run.state === 'run';
+    const nl = run.nextLimit(); const show = nl && nl.at - run.s < 400 && run.state === 'run';
     $('nextLim').hidden = !show; if (show) $('nextLim').textContent = `${Math.round(nl.at - run.s)}m 앞 ${nl.v}`;
     $('warn').hidden = !(started && !run.auto && (kph > lim + 0.5 || run.atc));
     $('warn').textContent = run.atc ? 'ATC 제동 중 · 속도를 줄이세요' : '제한속도 초과';
@@ -476,6 +593,7 @@ async function main() {
       $('cdown').classList.toggle('late', d < 0);
       $('cdist').textContent = run.state === 'done' ? '도착' : fmtM(rem);
     }
+    tutUpdate();
     const g = guideText(); $('hint').hidden = !g; if (g) $('hint').textContent = g;
     if (g && innerWidth <= 720) $('coach').hidden = true;
     syncPanel();
@@ -502,8 +620,8 @@ async function main() {
   function render(dt) {
     simTime += dt;
     if (started) run.tick(dt);
-    const u = run.s + s0;
-    placeTrain(own, path, u, -TRACK, 1);
+    const u = uOf(run.s);
+    placeTrain(own, path, u, D.lat, D.dir);
     const passing = updateOpp(dt);
     infra.update(dt * (started ? 1 : 0.6)); riverside.update(dt);
     water.update(simTime);
@@ -511,8 +629,8 @@ async function main() {
 
     own.updateDoors(run.door);
     if (opp.group.visible) opp.updateDoors(null);
-    const atIchon = run.s < 150;
-    ichon.psd.update(atIchon ? run.psd.pos : null, dt); dongjak.psd.update(atIchon ? null : run.psd.pos, dt);
+    const atStart = run.s < 150;
+    SS.start.st.psd[SS.start.side].update(atStart ? run.psd.pos : null, dt); SS.end.st.psd[SS.end.side].update(atStart ? null : run.psd.pos, dt);
     if (run.sys.wiper && run.sys.bat) { wiperT += dt; wiperA = -(0.8 - 0.8 * Math.cos(wiperT * 2.4)); } else { wiperT = 0; wiperA *= Math.exp(-dt * 5); }
     if (own.wiper) own.wiper.rotation.z = wiperA;
     interiorLight.value = run.sys.siv >= 1 && run.sys.light ? 1 : 0.12;
@@ -523,10 +641,10 @@ async function main() {
     shake.joint *= Math.exp(-dt * 9); shake.t += dt;
     const sp = clamp(run.v / 22);
     if (view.mode === 'chase') {
-      path.frame(u - 30, F);
-      look.copy(F.pos).addScaledVector(F.left, -TRACK).setY(F.pos.y + 2.5);
+      path.frame(u - 30 * D.dir, F);
+      look.copy(F.pos).addScaledVector(F.left, D.lat).setY(F.pos.y + 2.5);
       const yaw = view.yaw + view.orbit;
-      tmp.copy(F.tan).multiplyScalar(Math.cos(yaw)).addScaledVector(F.left, Math.sin(yaw)).normalize();
+      tmp.copy(F.tan).multiplyScalar(Math.cos(yaw) * D.dir).addScaledVector(F.left, Math.sin(yaw) * D.dir).normalize();
       eyeW.copy(look).addScaledVector(tmp, view.dist * 1.25).setY(look.y + 7 + view.dist * 0.18 - view.pitch * 40);
       camera.position.copy(eyeW); camera.up.set(0, 1, 0); camera.lookAt(look);
     } else {
@@ -542,28 +660,40 @@ async function main() {
       camera.lookAt(look.copy(eyeW).add(dir));
     }
     // headlight
-    path.point(u + 0.4, -TRACK, 1.1, head.position);
-    path.point(u + 70, -TRACK, 0.3, head.target.position);
+    path.point(u + 0.4 * D.dir, D.lat, 1.1, head.position);
+    path.point(u + 70 * D.dir, D.lat, 0.3, head.target.position);
     head.target.updateMatrixWorld();
     // light levels: camera position decides exposure
-    const camU = view.mode === 'chase' ? u - 60 : u;
+    const camU = view.mode === 'chase' ? u - 60 * D.dir : u;
     const amb = ambientOf(camU);
-    const target = lerp(1.25, 0.52, amb);
+    const target = lerp(1.25, ENV.P.out * (ENV.rain ? 1.15 : 1), amb);
     exposure += (target - exposure) * (1 - Math.exp(-dt / 1.1));
     renderer.toneMappingExposure = exposure;
-    head.intensity = run.sys.head && run.sys.bat ? lerp(300, 50, amb) : 0;
-    cab.uCab.value = lerp(0.05, 0.26, amb);
+    // bloom picks pixels before exposure is applied: raise its threshold when the scene is exposed down (daylight)
+    if (bloom) { const k = Math.min(1, exposure / 0.52); bloom.threshold = 1.05 / k; bloom.strength = 0.32 * k * k; }
+    head.intensity = run.sys.head && run.sys.bat ? lerp(300, ENV.P.head, amb) : 0;
+    cab.uCab.value = lerp(0.05, ENV.P.cab * (ENV.rain ? 0.7 : 1), amb);
+    // rain, drops on the glass, platform crowds
+    const outdoor = view.mode === 'chase' ? 1 : amb > 0.7 && amb < 0.74 ? 0 : amb;
+    path.frame(u, F); tmp.copy(F.tan).multiplyScalar(run.v * D.dir);
+    rain.update(dt, camera.position, tmp, ENV.rain ? 1 : 0, ENV.rain ? 1 : 0, ENV.time === 'night');
+    drops.update(dt, ENV.rain ? 1 : 0, outdoor, wiperA, lerp(0.25, ENV.time === 'night' ? 0.35 : 1, amb));
+    sound.rain(ENV.rain && started ? outdoor : 0);
+    pax.update(dt, (st, car) => ((st.role === 'start') === atStart ? Math.min(run.door.R[car], run.psd.pos[car]) : 0), (st) => Math.abs(camU - (st.u0 + st.u1) / 2) < 450);
     indoorUniforms.uAmbient.value = 1;
     if (q.shadows) {
-      sky.sun.target.position.copy(view.mode === 'chase' ? look : eyeW);
-      sky.sun.position.copy(sky.sun.target.position).addScaledVector(sunDir, 700);
+      // follow the camera, snapped to whole shadow-map texels so shadow edges do not crawl
+      const tp = sky.sun.target.position.copy(view.mode === 'chase' ? look : eyeW);
+      const a = Math.round(tp.dot(lightX) / shadowTexel) * shadowTexel, b = Math.round(tp.dot(lightY) / shadowTexel) * shadowTexel, c = tp.dot(sunDir);
+      tp.copy(lightX).multiplyScalar(a).addScaledVector(lightY, b).addScaledVector(sunDir, c);
+      sky.sun.position.copy(tp).addScaledVector(sunDir, 700);
       sky.sun.target.updateMatrixWorld();
     }
     hud.t += dt;
     atcAck = Math.max(0, atcAck - dt);
     if (started && !run.auto && run.v > 0 && run.kph > run.limit + 0.5 && atcAck <= 0) { shake.bell = (shake.bell || 0) - dt; if (shake.bell <= 0) { sound.bell(); shake.bell = 0.9; } }
     const inSt = run.state === 'ready' || Math.abs(run.left) < 40;
-    const cst = { v: run.kph, limit: run.limit, notch: notchLabel(run.notch), notchN: run.notch, rev: run.rev, next: '동작', dist: run.state === 'done' ? '도착' : fmtM(run.left), clock: clock(clock0off + run.clock), acc: run.a, sys: run.sys,
+    const cst = { v: run.kph, limit: run.limit, notch: notchLabel(run.notch), notchN: run.notch, rev: run.rev, next: D.to, dest: D.dest, dist: run.state === 'done' ? '도착' : fmtM(run.left), clock: clock(clock0off + run.clock), acc: run.a, sys: run.sys,
       doorsL: run.door.L, doorsR: run.door.R, psd: run.psd.pos, psdOk: inSt && run.v === 0 && run.inTolerance, inStation: inSt, doorsClosed: run.doorsClosed, psdClosed: run.psdClosed, atc: run.atc };
     cab.animate(cst, dt);
     if (hud.t > 0.12) { hud.t = 0; updateHUD(); cab.draw(cst); }
@@ -575,21 +705,24 @@ async function main() {
     if (composer) composer.render(); else renderer.render(scene, camera);
   }
 
+  let bad = 0, good = 0, calm = 0;
   function loop(now) {
     const dt = Math.min(0.25, (now - last) / 1000); last = now;
-    render(dt);
-    // dynamic resolution
-    ftAcc += dt; ftN++;
+    // dynamic resolution. Resizing clears the canvas, so it happens right before a frame is drawn,
+    // and only after the frame time has stayed off target for a while (no back-and-forth).
+    ftAcc += dt; ftN++; calm = Math.max(0, calm - dt);
     if (ftAcc > 1.5) {
       const avg = ftAcc / ftN; ftAcc = 0; ftN = 0;
       const old = scale;
-      if (avg > 1 / 42 && scale > 0.55) scale = Math.max(0.55, scale - 0.1);
-      else if (avg < 1 / 57 && scale < 1) scale = Math.min(1, scale + 0.05);
+      bad = avg > 1 / 40 ? bad + 1 : 0; good = avg < 1 / 56 ? good + 1 : 0;
+      if (bad >= 2 && scale > 0.55) { scale = Math.max(0.55, Math.round((scale - 0.1) * 100) / 100); bad = 0; calm = 8; }
+      else if (good >= 3 && calm <= 0 && scale < 1) { scale = Math.min(1, Math.round((scale + 0.1) * 100) / 100); good = 0; }
       if (old !== scale) resize();
       slow = scale <= 0.56 && avg > 1 / 26 ? slow + 1 : 0;
       if (slow >= 4 && tier !== 'low' && det.auto && !perfHint) { perfHint = true; $('perf').hidden = false; }
       $('fps').textContent = `${Math.round(1 / avg)} fps · ${Math.round(baseDpr * scale * 100) / 100}×`;
     }
+    render(dt);
     requestAnimationFrame(loop);
   }
 

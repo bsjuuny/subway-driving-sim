@@ -4,19 +4,39 @@ import { newFrame } from './util.js';
 
 // ---------------------------------------------------------------- loading
 export async function loadAssets(base, onProgress) {
-  const files = ['train.gltf.json', 'cars.gltf.json', 'mod_tunnel.gltf.json', 'mod_ichon.gltf.json', 'mod_dongjak.gltf.json', 'lm_tunnel.jpg', 'lm_ichon.jpg', 'lm_dongjak.jpg', 'lm_tunnel.json', 'lm_ichon.json', 'lm_dongjak.json', 'city.json', 'terrain.png', 'ground.jpg'];
-  const done = new Map(); let loaded = 0;
-  const total = files.length;
-  const gl = new GLTFLoader(), tl = new THREE.TextureLoader();
-  const step = () => onProgress?.(++loaded / total);
-  const get = (f) => {
-    const url = base + f;
-    if (f.endsWith('.gltf.json')) return fetch(url).then((r) => r.json()).then((j) => gl.parseAsync(toGLB(j), '')).then((g) => { step(); return g; });
-    if (f.endsWith('.jpg') || f.endsWith('.png')) return tl.loadAsync(url).then((t) => { step(); return t; });
-    return fetch(url).then((r) => r.json()).then((j) => { step(); return j; });
+  const cfg = window.__ASSETS || { model: 'gltf.json', v: '', sizes: {} };
+  const m = cfg.model;
+  const files = [`train.${m}`, `cars.${m}`, `mod_tunnel.${m}`, `mod_ichon.${m}`, `mod_dongjak.${m}`, 'lm_tunnel.jpg', 'lm_ichon.jpg', 'lm_dongjak.jpg', 'lm_tunnel.json', 'lm_ichon.json', 'lm_dongjak.json', 'city.json', 'terrain.png', 'ground.jpg'];
+  const size = (f) => cfg.sizes[f] || 200000;
+  const total = files.reduce((a, f) => a + size(f), 0);
+  const got = new Map();
+  const report = () => { let n = 0; for (const f of files) n += Math.min(size(f), got.get(f) || 0); onProgress?.(n / total, n, total); };
+  // fetch with byte-level progress
+  const bytes = async (f) => {
+    const res = await fetch(base + f + (cfg.v ? '?v=' + cfg.v : ''));
+    if (!res.ok) throw new Error(`${f}: HTTP ${res.status}`);
+    if (!res.body || !res.body.getReader) { const b = await res.arrayBuffer(); got.set(f, b.byteLength); report(); return b; }
+    const rd = res.body.getReader(), parts = []; let n = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; got.set(f, n); report(); }
+    const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+    got.set(f, size(f)); report();
+    return out.buffer;
+  };
+  const gl = new GLTFLoader(), tl = new THREE.TextureLoader(), dec = new TextDecoder();
+  const get = async (f) => {
+    const b = await bytes(f);
+    if (f.endsWith('.glb')) return gl.parseAsync(b, '');
+    if (f.endsWith('.gltf.json')) return gl.parseAsync(toGLB(JSON.parse(dec.decode(b))), '');
+    if (f.endsWith('.jpg') || f.endsWith('.png')) {
+      const url = URL.createObjectURL(new Blob([b], { type: f.endsWith('.png') ? 'image/png' : 'image/jpeg' }));
+      try { return await tl.loadAsync(url); } finally { URL.revokeObjectURL(url); }
+    }
+    return JSON.parse(dec.decode(b));
   };
   const res = await Promise.all(files.map(get));
-  files.forEach((f, i) => done.set(f, res[i]));
+  const done = new Map();
+  // callers ask for the .gltf.json names; map them whatever format was shipped
+  files.forEach((f, i) => done.set(f.replace('.' + m, '.gltf.json'), res[i]));
   return done;
 }
 
