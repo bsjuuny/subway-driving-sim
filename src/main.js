@@ -1,0 +1,615 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { N8AOPass } from 'n8ao';
+import { loadAssets, bakedMaterial, prepLightmap } from './modules.js';
+import { buildRoute, Terrain } from './route.js';
+import { makeTextures } from './textures.js';
+import { buildSky, buildTerrain, buildWater, buildCity, buildTrees, buildMountains, buildRiverside, cutMask, sunVector } from './world.js';
+import { buildInfra, TRACK, makeFleet } from './infra.js';
+import { buildStation } from './stations.js';
+import { buildTrain, placeTrain, buildCab, makeTrainKit, doorOffsets, interiorLight } from './train.js';
+import { Run, notchLabel } from './sim.js';
+import { Sound } from './audio.js';
+import { clamp, lerp, indoorUniforms } from './util.js';
+
+const $ = (id) => document.getElementById(id);
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
+
+// ---------------------------------------------------------------- quality
+function detectTier() {
+  const saved = store.get('l4.quality');
+  if (['low', 'mid', 'high'].includes(saved)) return { tier: saved, auto: false };
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return { tier: 'none', auto: true };
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const mem = navigator.deviceMemory || 4, cores = navigator.hardwareConcurrency || 4;
+  const bigTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 16384;
+  if (!mobile && mem >= 8 && cores >= 8 && bigTex) return { tier: 'high', auto: true };
+  if (!mobile || (mem >= 6 && cores >= 8)) return { tier: 'mid', auto: true };
+  return { tier: 'low', auto: true };
+}
+const Q = {
+  low: { dpr: 1, samples: 0, bloom: false, shadows: false, density: 0.45, riverCars: 160 },
+  mid: { dpr: 1.5, samples: 2, bloom: true, shadows: true, density: 0.85, riverCars: 260 },
+  high: { dpr: 2, samples: 4, bloom: true, shadows: true, density: 1, riverCars: 380 },
+};
+
+async function fontsReady() {
+  try { await Promise.race([document.fonts.load('700 64px "Noto Sans KR"'), new Promise((r) => setTimeout(r, 2500))]); } catch { /* ignore */ }
+}
+
+const progress = (p, t) => { $('barFill').style.width = Math.round(p * 100) + '%'; if (t) $('loadText').textContent = t; };
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+async function main() {
+  const det = detectTier();
+  if (det.tier === 'none') { $('loadText').textContent = '이 브라우저는 WebGL 2를 지원하지 않아 3D 장면을 열 수 없습니다.'; return; }
+  const tier = det.tier, q = Q[tier];
+  $('qualityNow').textContent = { low: '낮음', mid: '중간', high: '높음' }[tier] + (det.auto ? ' (자동)' : '');
+  $('qualitySel').value = det.auto ? 'auto' : tier;
+  progress(0.05, '글꼴과 노선 자료 준비 중');
+  await fontsReady();
+
+  const canvas = $('world');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: tier === 'low', powerPreference: 'high-performance' });
+  const baseDpr = Math.min(window.devicePixelRatio || 1, q.dpr);
+  let scale = 1;
+  renderer.setPixelRatio(baseDpr);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
+  renderer.shadowMap.enabled = q.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.12, 30000);
+  const T = makeTextures(renderer.capabilities.getMaxAnisotropy());
+  const A = await loadAssets('assets/', (p) => progress(0.08 + p * 0.3, '지도·모델·구운 조명 불러오는 중'));
+  const city = A.get('city.json');
+  const terrain = new Terrain(city, A.get('terrain.png').image);
+  const R = buildRoute(city);
+  const { path, key, s0 } = R;
+  const LMK = Math.PI;
+  const detailFor = (name) => name.startsWith('t_') && !name.includes('lamp') && !name.includes('rail') && !name.includes('cable') ? T.detail
+    : name === 's_platform' ? T.granite : name === 's_trackway' ? T.detail : null;
+  const mk = (name, mult) => {
+    const lm = prepLightmap(A.get(`lm_${name}.jpg`)); const j = A.get(`lm_${name}.json`); const cache = new Map();
+    return { gltf: A.get(`mod_${name}.gltf.json`), L: j.length, mat: (src) => { if (!cache.has(src)) cache.set(src, bakedMaterial(src, lm, j.emax * LMK * mult, detailFor(src.name || ''), name + (src.name || ''))); return cache.get(src); } };
+  };
+  const mods = { tunnel: mk('tunnel', 3.5), ichon: mk('ichon', 0.38), dongjak: mk('dongjak', 0.42), cars: A.get('cars.gltf.json') };
+  const kit = makeTrainKit(A.get('train.gltf.json'));
+  await frame(); progress(0.4, '하늘과 한강 만드는 중');
+
+  const sky = buildSky(scene, renderer);
+  const sunDir = sunVector(7);
+  if (q.shadows) {
+    const s = sky.sun; s.castShadow = true; s.shadow.mapSize.set(tier === 'high' ? 4096 : 2048, tier === 'high' ? 4096 : 2048);
+    Object.assign(s.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 20, far: 1600 });
+    s.shadow.bias = -0.0004; s.shadow.normalBias = 0.6;
+  }
+  const mask = cutMask(path, key.portal - 2, key.cutEnd + 32, 6.4);
+  buildTerrain(scene, terrain, A.get('ground.jpg'), T, mask, tier);
+  const water = buildWater(scene, T, tier, sunDir, city, terrain);
+  buildMountains(scene);
+  await frame(); progress(0.3, '강변 도시 짓는 중');
+  buildCity(scene, city, terrain, q.density);
+  buildTrees(scene, city, tier);
+  const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), makeFleet, tier);
+  await frame(); progress(0.45, '선로와 동작대교 놓는 중');
+  const infra = buildInfra(scene, R, T, tier, mods, terrain);
+  await frame(); progress(0.6, '이촌역과 동작역 만드는 중');
+  const offs = doorOffsets();
+  const psdAt = (uf) => offs.map((o) => ({ car: o.car, u: uf - o.off }));
+  const ichon = buildStation(scene, path, key.ichon.u0, key.ichon.u1, { name: '이촌', roman: 'Ichon', num: 430, prev: '신용산', next: '동작' }, T, tier, mods.ichon, psdAt(s0));
+  const dongjak = buildStation(scene, path, key.dongjak.u0, key.dongjak.u1, { name: '동작', roman: 'Dongjak', num: 431, prev: '이촌', next: '총신대입구(이수)', elevated: true, bright: 1.7 }, T, tier, mods.dongjak, psdAt(s0 + R.stopS));
+  const stationLights = [...ichon.lights, ...dongjak.lights];
+  await frame(); progress(0.72, '전동차 준비 중');
+  const own = buildTrain(scene, kit, { dest: '오이도', tier });
+  const opp = buildTrain(scene, kit, { dest: '진접', tier });
+  opp.group.visible = false;
+  const cab = buildCab(kit); scene.add(cab.group);
+  const head = new THREE.SpotLight(0xfff4e0, 0, 260, 0.34, 0.75, 1.5); scene.add(head, head.target);
+
+  // ------------------------------------------------------------ simulation
+  const sound = new Sound();
+  const toast = (t) => { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 3200); };
+  const run = new Run(R, (e, x) => {
+    if (e === 'joint') { shake.joint = 1; sound.joint(run.v); }
+    if (e === 'arrive') { sound.chime(); setTimeout(showResult, 1600); }
+    if (e === 'atc') sound.bell();
+    if (e === 'msg') toast(x);
+    if (e === 'doorOpen') { sound.doorOpen(); if (run.psd.cmd) sound.psd(true); }
+    if (e === 'doorClose') { sound.doorClose(); sound.psd(false); }
+    if (e === 'reopen') sound.doorOpen();
+    if (e === 'buzzer') { sound.buzzer(); if (!run.auto) toast('차장 출발 신호 — 역행으로 출발하세요'); }
+  });
+
+  // ------------------------------------------------------------ post
+  let composer = null, bloom = null, ao = null, blur = null;
+  if (q.bloom) {
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    composer = new EffectComposer(renderer, rt);
+    ao = new N8AOPass(scene, camera, 512, 512);
+    Object.assign(ao.configuration, { aoRadius: 1.6, distanceFalloff: 0.8, intensity: 2.2, gammaCorrection: false, halfRes: tier !== 'high', aoSamples: tier === 'high' ? 16 : 8, denoiseSamples: tier === 'high' ? 8 : 4 });
+    composer.addPass(ao);
+    void RenderPass;
+    bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.32, 0.4, 1.05);
+    composer.addPass(bloom);
+    // speed blur: radial smear toward the screen edges, sharp in the centre
+    blur = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uAmt: { value: 0 }, uC: { value: new THREE.Vector2(0.5, 0.52) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float uAmt; uniform vec2 uC; varying vec2 vUv;
+        void main(){
+          vec2 d = vUv - uC; float r = length(d * vec2(1.6, 1.0));
+          float w = smoothstep(0.3, 0.9, r) * uAmt;
+          vec4 c = texture2D(tDiffuse, vUv);
+          if (w < 0.0005) { gl_FragColor = c; return; }
+          vec4 acc = c; float n = 1.0;
+          for (int i = 1; i < 8; i++) { float t = float(i) / 7.0; acc += texture2D(tDiffuse, vUv - d * w * t); n += 1.0; }
+          gl_FragColor = acc / n;
+        }`,
+    });
+    blur.enabled = false;
+    composer.addPass(blur);
+    composer.addPass(new OutputPass());
+    composer.addPass(new SMAAPass());
+  }
+  const resize = () => {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setPixelRatio(baseDpr * scale); renderer.setSize(w, h, false);
+    if (composer) { composer.setPixelRatio(baseDpr * scale); composer.setSize(w, h); }
+    camera.aspect = w / h; camera.fov = baseFov(); camera.updateProjectionMatrix();
+  };
+  const baseFov = () => (view.mode === 'chase' ? 55 : innerWidth / innerHeight < 0.9 ? 78 : view.fov);
+
+  // ------------------------------------------------------------ views
+  const view = { mode: 'cab', yaw: 0, pitch: -0.03, fov: 68, orbit: 0.55, dist: 46 };
+  const shake = { joint: 0, t: 0 };
+  const views = ['cab', 'front', 'chase'];
+  const viewName = { cab: '운전실', front: '전면', chase: '외부' };
+  const setView = (m) => { view.mode = m; view.yaw = m === 'chase' ? 0 : 0; $('btnView').textContent = '시점 · ' + viewName[m]; cab.group.visible = m === 'cab'; };
+  window.addEventListener('resize', resize);
+  setView('cab'); resize();
+
+  // ------------------------------------------------------------ input
+  let drag = null, ctlDrag = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    const c = pick(e);
+    if (c) { e.preventDefault(); ctlDrag = { name: c, y: e.clientY, moved: false, notch: run.auto ? run.notch : run.request, rev: run.rev, touch: e.pointerType !== 'mouse' }; showTip(c, e); return; }
+    drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, pitch: view.pitch };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (ctlDrag) {
+      const dy = e.clientY - ctlDrag.y;
+      if (Math.abs(dy) > 6) ctlDrag.moved = true;
+      if (!ctlDrag.moved) return;
+      if (ctlDrag.name === 'ctl_mc') {
+        const n = clamp(ctlDrag.notch + Math.round(dy / 20), -8, 4);
+        if (n !== (run.auto ? run.notch : run.request)) { run.command(n); sound.click(); syncMode(); }
+      } else if (ctlDrag.name === 'ctl_rev') {
+        const r = clamp(ctlDrag.rev - Math.round(dy / 28), -1, 1);
+        if (r !== run.rev) { run.setReverser(r); sound.click(); }
+      }
+      return;
+    }
+    if (!drag) {
+      if (e.pointerType !== 'mouse') return;
+      const c = pick(e); canvas.classList.toggle('over', !!c);
+      if (c) showTip(c, e); else hideTip();
+      return;
+    }
+    const k = 2.6 / Math.max(window.innerWidth, 600);
+    view.yaw = drag.yaw - (e.clientX - drag.x) * k * (view.mode === 'chase' ? 1.6 : 1);
+    view.pitch = clamp(drag.pitch - (e.clientY - drag.y) * k, -0.6, 0.5);
+    if (view.mode === 'cab') view.yaw = clamp(view.yaw, -1.75, 1.75);
+  });
+  const endDrag = () => {
+    if (ctlDrag) { if (!ctlDrag.moved) clickCtl(ctlDrag.name); const t = ctlDrag.touch; ctlDrag = null; clearTimeout(endDrag.t); endDrag.t = setTimeout(hideTip, t ? 1400 : 600); }
+    drag = null;
+  };
+  canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('pointerleave', () => { if (!ctlDrag) hideTip(); });
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (view.mode === 'chase') view.dist = clamp(view.dist * (e.deltaY > 0 ? 1.1 : 0.9), 18, 160); else { view.fov = clamp(view.fov + (e.deltaY > 0 ? 3 : -3), 40, 90); } }, { passive: false });
+
+  const rates = [1, 2, 4];
+  const setRate = (r) => { run.rate = r; $('btnRate').textContent = r + '×'; };
+  const toggleAuto = () => { run.setAuto(!run.auto); if (run.auto && run.state === 'ready') run.depart(); syncMode(); };
+  const syncMode = () => { $('btnAuto').textContent = run.auto ? '자동 운전 중 · 끄기' : '직접 운전 중 · 자동'; $('btnAuto').classList.toggle('on', run.auto); document.body.classList.toggle('auto', run.auto); };
+  const nextView = () => setView(views[(views.indexOf(view.mode) + 1) % views.length]);
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+    const k = e.code;
+    if (!started) { if (k === 'Enter' || k === 'Space') { begin(true); e.preventDefault(); } return; }
+    if (e.repeat && ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown', 'KeyF'].includes(k)) { e.preventDefault(); return; }   // one notch per press
+    if (k === 'KeyW' || k === 'ArrowUp') run.step(1);
+    else if (k === 'KeyS' || k === 'ArrowDown') run.step(-1);
+    else if (k === 'Space') run.command(0);
+    else if (k === 'KeyE') act('eb');
+    else if (k === 'KeyP') act('dopenR');
+    else if (k === 'KeyQ') act('dopenL');
+    else if (k === 'KeyX') act('dclose');
+    else if (k === 'KeyU') act('reopenR');
+    else if (k === 'KeyF') act('horn');
+    else if (k === 'Digit1') act('rev-1');
+    else if (k === 'Digit2') act('rev0');
+    else if (k === 'Digit3') act('rev1');
+    else if (k === 'KeyG') togglePanel();
+    else if (k === 'KeyA') toggleAuto();
+    else if (k === 'KeyT') setRate(rates[(rates.indexOf(run.rate) + 1) % rates.length]);
+    else if (k === 'KeyV') nextView();
+    else if (k === 'KeyC') { view.yaw = 0; view.pitch = -0.03; }
+    else if (k === 'KeyM') toggleSound();
+    else if (k === 'KeyH') document.body.classList.toggle('clean');
+    else if (k === 'KeyR') restart();
+    else if (k === 'Escape') { if (!$('cabPanel').hidden) togglePanel(false); else toggleMenu(); }
+    else return;
+    syncMode(); e.preventDefault();
+  });
+  $('btnAuto').onclick = toggleAuto;
+  const press = (fn) => (e) => { e.preventDefault(); if (!started) return; fn(); syncMode(); canvas.focus({ preventScroll: true }); };
+  $('bPow').onclick = press(() => run.step(1));
+  $('bBrk').onclick = press(() => run.step(-1));
+  $('bNeu').onclick = press(() => run.command(0));
+  $('bEB').onclick = press(() => act('eb'));
+  // ------------------------------------------------------------ cab controls (3D, panel, door bar)
+  let atcAck = 0;
+  const act = (name) => {
+    if (!started) return;
+    sound.click();
+    switch (name) {
+      case 'dopenL': run.openDoors('L'); break;
+      case 'dopenR': run.openDoors('R'); break;
+      case 'dcloseL': case 'dcloseR': case 'dclose': run.closeDoors(); break;
+      case 'reopenL': run.reopen('L'); break;
+      case 'reopenR': run.reopen('R'); break;
+      case 'horn': sound.horn(); break;
+      case 'eb': if (run.sys.eb) run.command(-7); else run.command(-8); break;
+      case 'atcack': atcAck = 6; toast('ATC 경보 확인'); break;
+      case 'bcast': sound.chime(); toast(run.state === 'run' ? '안내방송: 다음 역은 동작역입니다' : '안내방송: 출입문 닫습니다'); break;
+      case 'buzzer': sound.buzzer(); break;
+      case 'rev-1': run.setReverser(-1); break;
+      case 'rev0': run.setReverser(0); break;
+      case 'rev1': run.setReverser(1); break;
+      default: run.sw(name);
+    }
+    syncMode(); syncPanel();
+  };
+  const togglePanel = (force) => { const p = $('cabPanel'); p.hidden = force === undefined ? !p.hidden : !force; $('btnPanel').classList.toggle('on', !p.hidden); syncPanel(); };
+  $('btnPanel').onclick = () => togglePanel();
+  $('cabPanelClose').onclick = () => togglePanel(false);
+  for (const b of $('cabPanel').querySelectorAll('button[data-act]')) b.onclick = (e) => { e.preventDefault(); act(b.dataset.act); };
+  const syncPanel = () => {
+    const y = run.sys;
+    const on = { baton: y.bat, key: y.key, panup: y.pantoCmd, hscbon: y.hscb, pbon: y.pb, brktest: y.brakeTested, head: y.head, wiper: y.wiper, light: y.light, eb: y.eb, 'rev-1': run.rev === -1, rev0: run.rev === 0, rev1: run.rev === 1 };
+    for (const b of $('cabPanel').querySelectorAll('button[data-act]')) b.classList.toggle('on', !!on[b.dataset.act]);
+  };
+  $('dOpenL').onclick = press(() => act('dopenL'));
+  $('dOpenR').onclick = press(() => act('dopenR'));
+  $('dClose').onclick = press(() => act('dclose'));
+  $('dHorn').onclick = press(() => act('horn'));
+  const LABEL = {
+    ctl_mc: ['주간제어기 (원핸들)', '아래로 끌면 역행 P, 위로 밀면 제동 B · 끝까지 밀면 비상'], ctl_rev: ['방향제어기', '위로 끌면 전진, 아래로 끌면 후진 · 누르면 중립↔전진'],
+    ctl_key: ['운전실 키', '누르면 켜고 끄기'], btn_horn: ['기적'], btn_pbon: ['주차제동 체결'], btn_pboff: ['주차제동 완해', '주공기 500 kPa 이상'],
+    btn_atcack: ['ATC 확인', '경보음 멈춤'], btn_bcast: ['안내방송'], btn_buzzer: ['차장 부저'], btn_baton: ['배터리 투입'], btn_batoff: ['배터리 차단'],
+    btn_panup: ['판토그래프 상승'], btn_pandn: ['판토그래프 하강'], btn_hscbon: ['주차단기 투입', '판토 상승 후'], btn_hscboff: ['주차단기 차단'],
+    btn_head: ['전조등'], btn_wiper: ['와이퍼'], btn_brktest: ['제동 시험', '제동 핸들 B7 이상, 주공기 600 kPa 이상'], btn_light: ['객실등'], btn_eb: ['비상제동', '다시 누르면 풀림 (핸들 B7)'],
+    btn_dopenL: ['좌측 출입문 열림'], btn_dcloseL: ['출입문 닫힘'], btn_reopenL: ['좌측 재개폐'], btn_dopenR: ['우측 출입문 열림'], btn_dcloseR: ['출입문 닫힘'], btn_reopenR: ['우측 재개폐'],
+    lamp_door: ['출입문 닫힘 표시등'], lamp_psd: ['스크린도어 닫힘 표시등'], lamp_atc: ['ATC 제동 표시등'], lamp_pb: ['주차제동 표시등'], lamp_panto: ['판토 상승 표시등'], lamp_hscb: ['주차단기 투입 표시등'], lamp_eb: ['비상제동 표시등'],
+    scr_atc: ['ATC 속도 화면', '속도 · 지령속도 · 제어 단계 · 방향 · 출입문'], scr_tcms: ['TCMS 화면', '칸별 출입문 · 스크린도어 · 전원 · 공기압'],
+  };
+  const tip = $('tip');
+  const showTip = (name, e) => { const l = LABEL[name]; if (!l) return; tip.innerHTML = l[0] + (l[1] ? `<small>${l[1]}</small>` : ''); tip.hidden = false; tip.style.left = Math.min(innerWidth - 220, e.clientX + 14) + 'px'; tip.style.top = Math.max(8, e.clientY - 46) + 'px'; };
+  const hideTip = () => { tip.hidden = true; };
+  const clickCtl = (name) => {
+    if (name.startsWith('btn_')) { cab.press(name); act(name.slice(4)); }
+    else if (name === 'ctl_key') act('key');
+    else if (name === 'ctl_rev') act(run.rev === 1 ? 'rev0' : 'rev1');
+    else if (name === 'ctl_mc') toast('주간제어기는 위아래로 끌어서 조작해요');
+  };
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  ray.far = 4;
+  const pick = (e) => {
+    if (view.mode !== 'cab' || !started) return null;
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const h = ray.intersectObjects(cab.pickables, false)[0];
+    return h ? h.object.userData.ctl : null;
+  };
+  $('btnRate').onclick = () => setRate(rates[(rates.indexOf(run.rate) + 1) % rates.length]);
+  $('btnView').onclick = nextView;
+  const toggleSound = () => { sound.setOn(!sound.on); $('btnSound').textContent = sound.on ? '소리 켬' : '소리 끔'; $('btnSound').classList.toggle('on', sound.on); };
+  $('btnSound').onclick = toggleSound;
+  const toggleMenu = (force) => { const m = $('menu'); m.hidden = force === undefined ? !m.hidden : !force; };
+  $('btnMenu').onclick = () => toggleMenu();
+  $('menuClose').onclick = () => toggleMenu(false);
+  $('assist').onchange = (e) => { run.assist = e.target.checked; };
+  $('qualitySel').onchange = (e) => { const v = e.target.value; if (v === 'auto') { try { localStorage.removeItem('l4.quality'); } catch { /* ignore */ } } else store.set('l4.quality', v); location.reload(); };
+  $('btnRestart').onclick = () => { toggleMenu(false); restart(); };
+  $('btnAgain').onclick = () => { $('result').hidden = true; restart(); };
+  $('btnHide').onclick = () => { toggleMenu(false); document.body.classList.add('clean'); };
+
+  // master controller lever (touch and mouse)
+  const lever = $('lever'), knob = $('knob');
+  const levelToNotch = (y) => { const r = lever.getBoundingClientRect(); const t = clamp((y - r.top) / r.height); return Math.round(4 - t * 12); };
+  let leverDrag = false;
+  const leverSet = (e) => { let n = levelToNotch(e.clientY); if (n < -7) n = -8; run.command(n); syncMode(); };
+  lever.addEventListener('pointerdown', (e) => { leverDrag = true; lever.setPointerCapture(e.pointerId); leverSet(e); });
+  lever.addEventListener('pointermove', (e) => { if (leverDrag) leverSet(e); });
+  lever.addEventListener('pointerup', () => { leverDrag = false; });
+  lever.addEventListener('pointercancel', () => { leverDrag = false; });
+  lever.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp') { run.step(1); e.preventDefault(); } if (e.key === 'ArrowDown') { run.step(-1); e.preventDefault(); } });
+
+  // ------------------------------------------------------------ start / result
+  let started = false;
+  const begin = (auto, challenge = false) => {
+    started = true; $('start').hidden = true; document.body.classList.add('running');
+    sound.start(); run.challenge = challenge; run.reset(!auto && $('coldStart').checked); run.assist = challenge ? false : $('assist').checked; run.setAuto(auto); syncMode(); syncPanel();
+    document.body.classList.toggle('challenge', challenge); $('chal').hidden = !challenge;
+    canvas.focus({ preventScroll: true });
+    if (!auto) { $('coach').hidden = false; clearTimeout(begin.t); begin.t = setTimeout(() => { $('coach').hidden = true; }, 12000); }
+  };
+  $('btnWatch').onclick = () => begin(true);
+  $('btnDrive').onclick = () => { begin.shown = performance.now(); begin(false); };
+  $('btnChal').onclick = () => { begin.shown = performance.now(); begin(false, true); };
+  const restart = () => { const ch = run.challenge, wasAuto = run.auto && !ch && !run.cold; run.reset(); if (ch) { run.assist = false; run.setAuto(false); } else run.setAuto(wasAuto); oppState.spawned = false; opp.group.visible = false; $('result').hidden = true; syncMode(); syncPanel(); };
+  function showResult() {
+    const r = run.result; if (!r) return;
+    const err = r.errCm; const late = r.late;
+    $('resScore').textContent = r.score;
+    $('resErr').textContent = (Math.abs(err) < 1 ? '0' : (err > 0 ? '+' : '−') + Math.abs(err)) + ' cm';
+    $('resErrNote').textContent = Math.abs(err) <= 30 ? '정위치 정차' : err > 0 ? '정지선을 넘어 정차' : '정지선 앞에 정차';
+    const secs = Math.round(r.time);
+    $('resTime').textContent = `${Math.floor(secs / 60)}분 ${String(secs % 60).padStart(2, '0')}초`;
+    $('resLate').textContent = Math.abs(late) <= 3 ? '정시' : late > 0 ? `${late}초 늦음` : `${-late}초 빠름`;
+    $('resComfort').textContent = r.comfort;
+    $('resMode').textContent = r.auto ? '자동 운전 결과예요. 도전 모드로 직접 세워 보세요.' : r.challenge ? (r.overrun ? '정지선을 3m 넘게 지나쳤어요. 조금 더 일찍 제동을 시작해 보세요.' : '보조 없이 직접 세웠어요.') : r.assist ? '정차 보조가 마지막 제동을 도왔어요.' : '정차 보조 없이 직접 세웠어요.';
+    $('resJudge').textContent = r.judge; $('resJudge').className = r.overrun || Math.abs(err) > 100 ? 'bad' : 'good';
+    $('resGrade').textContent = r.grade; $('resAtc').textContent = r.atc ? `${r.atc}회 (감점)` : '없음';
+    const dn = [];
+    if (r.restops) dn.push(`재정차 ${r.restops}회`);
+    if (r.wrongSide) dn.push(`엉뚱한 쪽 개방 ${r.wrongSide}회`);
+    if (r.challenge && r.doorDelay !== null) dn.push(`정차 후 ${r.doorDelay.toFixed(1)}초에 개방`);
+    $('resDoor').textContent = dn.length ? dn.join(' · ') : r.challenge ? '-' : '차장이 취급';
+    if (r.overrun) $('resErrNote').textContent = '정지선을 3m 넘게 지나쳤다가 맞춤';
+    $('result').hidden = false;
+  }
+
+  // ------------------------------------------------------------ opposite train
+  const oppState = { spawned: false, u: 0, v: 17.5 };
+  const sMid = (key.bridge0 + key.bridge1) / 2 - s0;
+  const updateOpp = (dt) => {
+    if (!oppState.spawned && run.s > 230 && run.s < sMid - 150) {
+      const eta = (sMid - run.s) / 19.5;
+      oppState.u = Math.min(key.end - 30, s0 + sMid + oppState.v * eta); oppState.spawned = true; opp.group.visible = true;
+    }
+    if (!oppState.spawned) return 0;
+    oppState.u -= oppState.v * dt * run.rate;
+    if (oppState.u + 200 < key.tunnel0 + 5 || oppState.u + 200 < run.s + s0 - 600) { opp.group.visible = false; return 0; }
+    placeTrain(opp, path, oppState.u, TRACK, -1);
+    const ourF = run.s + s0, a0 = Math.max(ourF - 200, oppState.u), a1 = Math.min(ourF, oppState.u + 200);
+    const overlap = a1 - a0;
+    return overlap > 0 ? 1 : Math.exp(overlap / 25);
+  };
+
+  // ------------------------------------------------------------ HUD
+  const hud = { t: 0 };
+  const notchRow = $('notches');
+  const NOTCHES = [4, 3, 2, 1, 0, -1, -2, -3, -4, -5, -6, -7, -8];
+  notchRow.innerHTML = NOTCHES.map((n) => `<span data-n="${n}">${notchLabel(n)}</span>`).join('');
+  const clock0 = 17 * 3600 + 12 * 60 + 30; const clock0off = 0;
+  const clock = (t) => { const x = Math.floor(clock0 + t); return [Math.floor(x / 3600), Math.floor(x / 60) % 60, x % 60].map((v) => String(v).padStart(2, '0')).join(':'); };
+  const fmtM = (m) => (Math.abs(m) < 20 ? Math.abs(m).toFixed(1) : Math.round(Math.abs(m)).toLocaleString('ko-KR')) + ' m';
+  let lastNotch = null;
+  const guideText = () => {
+    if (!started || run.state === 'done') return '';
+    const y = run.sys, c = run.conductor;
+    if (run.cold && run.state === 'ready') {
+      if (!y.bat) return '① 배터리 투입 — 오른쪽 버튼판 운전자 쪽 줄, 첫째 초록 버튼 (G: 운전대 패널)';
+      if (!y.key) return '② 운전실 키를 돌리세요 — 방향제어기 오른쪽의 노란 열쇠';
+      if (y.panto < 1) return y.pantoCmd ? '판토그래프가 올라가는 중…' : '③ 판토그래프 상승 — 같은 줄의 둘째 초록 버튼';
+      if (!y.hscb) return '④ 주차단기 투입 — 오른쪽 버튼판 가운데 줄 초록 버튼';
+      if (y.siv < 1) return '보조전원 기동 중…';
+      if (!y.brakeTested) return y.mr < 600 ? `공기 압축 중… 주공기 ${Math.round(y.mr)} kPa (600 이상 필요)` : run.request > -7 ? '⑤ 제동 핸들을 B7로 (S 키를 여러 번)' : '⑤ 제동 시험 — 오른쪽 버튼판 안쪽 줄 노란 버튼';
+      if (y.pb) return '⑥ 주차제동 완해 — 주간제어기 앞쪽의 흰 버튼';
+      if (run.rev !== 1) return '⑦ 방향제어기를 전진으로 (3 키)';
+    }
+    if (run.state === 'ready') {
+      if (run.challenge) {
+        if (!run.door.cmdR && run.doorsClosed && run.board === 0) return '오른쪽 출입문을 열어 승객을 태우세요 (P)';
+        if (run.door.cmdR && run.board < 6) return `승객 승하차 중… ${Math.max(1, Math.ceil(6 - run.board))}초`;
+        if (run.door.cmdR) return '출입문을 닫으세요 (X) — 닫힘 표시등을 확인';
+        if (!run.doorsClosed || !run.psdClosed) return '출입문 닫히는 중…';
+        return run.request > 0 ? '' : '출입문 닫힘 확인 — 역행으로 출발하세요 (W)';
+      }
+      if (c.phase === 'idle' || c.phase === 'board') return '차장이 승하차를 확인하고 있어요';
+      if (c.phase === 'closing') return '차장이 출입문을 닫는 중이에요';
+      return run.auto || run.request > 0 ? '' : '출발 신호를 받았어요 — 역행으로 출발하세요 (W)';
+    }
+    if (run.state === 'stopped') {
+      if (!run.inTolerance) {
+        const open = !run.doorsClosed ? '문을 닫고 ' : '';
+        return run.left < 0 ? `정지선을 ${fmtM(-run.left)} 지났어요 — ${open}방향제어기 후진(1)으로 천천히 맞추세요` : `정지선까지 ${fmtM(run.left)} — ${open}천천히 조금 더 가서 맞추세요`;
+      }
+      if (run.challenge && !run.door.cmdR) return '정위치 정차! 오른쪽 출입문을 여세요 (P)';
+      if (!run.door.cmdR) return '차장이 출입문을 열어요';
+    }
+    return '';
+  };
+  const updateHUD = () => {
+    const kph = run.kph, lim = run.limit;
+    $('speed').textContent = Math.round(kph);
+    $('limit').textContent = lim;
+    $('speedBox').classList.toggle('over', kph > lim + 1.5);
+    $('needle').style.transform = `rotate(${-120 + 240 * Math.min(1, kph / 100)}deg)`;
+    $('limTick').style.transform = `rotate(${-120 + 240 * Math.min(1, lim / 100)}deg)`;
+    const rem = run.left;
+    $('dist').textContent = run.state === 'done' ? '도착' : fmtM(rem);
+    $('clock').textContent = clock(run.time);
+    $('due').textContent = run.state === 'ready' ? '출발 대기' : (() => { const d = Math.round(run.due - run.time); return d >= 0 ? `도착 예정 ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}` : `${-d}초 지연`; })();
+    if (lastNotch !== run.notch) {
+      lastNotch = run.notch;
+      for (const el of notchRow.children) el.classList.toggle('on', Number(el.dataset.n) === run.notch);
+      knob.style.top = `${((4 - Math.max(-8, run.notch === -8 ? -8 : run.notch)) / 12) * 100}%`;
+      knob.textContent = notchLabel(run.notch);
+      lever.setAttribute('aria-valuenow', run.notch); lever.setAttribute('aria-valuetext', notchLabel(run.notch));
+    }
+    const range = run.challenge ? 400 : 60;
+    const prec = rem < range && rem > -8 && (run.state === 'run' || run.state === 'stopped');
+    $('stopBar').hidden = !prec;
+    if (prec) {
+      const f = rem >= 0 ? Math.sqrt(Math.min(rem, range) / range) : -Math.sqrt(Math.min(-rem, 8) / 8) * 0.25;
+      $('stopMark').style.left = `${50 - f * 48}%`;
+      $('stopTxt').textContent = rem >= 0 ? `정지선까지 ${fmtM(rem)}` : `정지선 ${fmtM(rem)} 지남`;
+    }
+    const nl = R.nextLimit(run.s); const show = nl && nl.at - run.s < 400 && run.state === 'run';
+    $('nextLim').hidden = !show; if (show) $('nextLim').textContent = `${Math.round(nl.at - run.s)}m 앞 ${nl.v}`;
+    $('warn').hidden = !(started && !run.auto && (kph > lim + 0.5 || run.atc));
+    $('warn').textContent = run.atc ? 'ATC 제동 중 · 속도를 줄이세요' : '제한속도 초과';
+    if (run.challenge) {
+      const d = Math.round(run.due - run.time);
+      $('cdown').textContent = (d < 0 ? '+' : '') + `${Math.floor(Math.abs(d) / 60)}:${String(Math.abs(d) % 60).padStart(2, '0')}`;
+      $('cdown').classList.toggle('late', d < 0);
+      $('cdist').textContent = run.state === 'done' ? '도착' : fmtM(rem);
+    }
+    const g = guideText(); $('hint').hidden = !g; if (g) $('hint').textContent = g;
+    if (g && innerWidth <= 720) $('coach').hidden = true;
+    syncPanel();
+    if (run.state === 'run' && run.v > 3 && !$('coach').hidden && performance.now() - (begin.shown || 0) > 6000) $('coach').hidden = true;
+  };
+
+  // ------------------------------------------------------------ frame
+  const F = { pos: new THREE.Vector3(), tan: new THREE.Vector3(), left: new THREE.Vector3(), up: new THREE.Vector3() };
+  const eyeW = new THREE.Vector3(), look = new THREE.Vector3(), tmp = new THREE.Vector3(), M = new THREE.Matrix4();
+  let wiperT = 0, wiperA = 0, exposure = 1.25, last = performance.now(), ftAcc = 0, ftN = 0, simTime = 0, slow = 0, perfHint = false;
+  $('perfLow').onclick = () => { store.set('l4.quality', tier === 'high' ? 'mid' : 'low'); location.reload(); };
+  $('perfClose').onclick = () => { $('perf').hidden = true; };
+  const ambientOf = (u) => {
+    if (view.mode === 'chase') return 1;
+    // 0 = underground, 1 = open air
+    if (u < key.portal - 25) return 0;
+    if (u < key.portal + 35) return clamp((u - (key.portal - 25)) / 60);
+    if (u > key.hillPortal + 5) return 0;
+    if (u > key.dongjak.u0 + 6 && u < key.dongjak.u1 - 6) return 0.72;
+    return 1;
+  };
+  for (const l of stationLights) l.intensity = 35;
+
+  function render(dt) {
+    simTime += dt;
+    if (started) run.tick(dt);
+    const u = run.s + s0;
+    placeTrain(own, path, u, -TRACK, 1);
+    const passing = updateOpp(dt);
+    infra.update(dt * (started ? 1 : 0.6)); riverside.update(dt);
+    water.update(simTime);
+    if (sky.sky.material.uniforms.time) sky.sky.material.uniforms.time.value = simTime;
+
+    own.updateDoors(run.door);
+    if (opp.group.visible) opp.updateDoors(null);
+    const atIchon = run.s < 150;
+    ichon.psd.update(atIchon ? run.psd.pos : null, dt); dongjak.psd.update(atIchon ? null : run.psd.pos, dt);
+    if (run.sys.wiper && run.sys.bat) { wiperT += dt; wiperA = -(0.8 - 0.8 * Math.cos(wiperT * 2.4)); } else { wiperT = 0; wiperA *= Math.exp(-dt * 5); }
+    if (own.wiper) own.wiper.rotation.z = wiperA;
+    interiorLight.value = run.sys.siv >= 1 && run.sys.light ? 1 : 0.12;
+    sound.compressor(started && run.sys.siv >= 1 && run.sys.mr < 879 ? 1 : 0);
+    const lead = own.cars[0].matrix;
+    cab.group.matrix.copy(lead); cab.group.matrixWorldNeedsUpdate = true;
+    // camera
+    shake.joint *= Math.exp(-dt * 9); shake.t += dt;
+    const sp = clamp(run.v / 22);
+    if (view.mode === 'chase') {
+      path.frame(u - 30, F);
+      look.copy(F.pos).addScaledVector(F.left, -TRACK).setY(F.pos.y + 2.5);
+      const yaw = view.yaw + view.orbit;
+      tmp.copy(F.tan).multiplyScalar(Math.cos(yaw)).addScaledVector(F.left, Math.sin(yaw)).normalize();
+      eyeW.copy(look).addScaledVector(tmp, view.dist * 1.25).setY(look.y + 7 + view.dist * 0.18 - view.pitch * 40);
+      camera.position.copy(eyeW); camera.up.set(0, 1, 0); camera.lookAt(look);
+    } else {
+      const local = view.mode === 'cab' ? cab.eye.clone() : new THREE.Vector3(0, 2.3, 10.2);
+      local.y += shake.joint * 0.02 * Math.sin(shake.t * 60) + (Math.sin(shake.t * 9.3) * 0.004 + Math.sin(shake.t * 23.7) * 0.0018) * sp;
+      local.x += (Math.sin(shake.t * 1.7) * 0.02 + Math.sin(shake.t * 4.3) * 0.006) * sp;
+      eyeW.copy(local).applyMatrix4(lead);
+      camera.position.copy(eyeW);
+      M.extractRotation(lead);
+      const pitch = view.pitch - run.a * 0.006;
+      const dir = new THREE.Vector3(Math.sin(view.yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(view.yaw) * Math.cos(pitch)).applyMatrix4(M);
+      camera.up.set(0, 1, 0).applyMatrix4(M);
+      camera.lookAt(look.copy(eyeW).add(dir));
+    }
+    // headlight
+    path.point(u + 0.4, -TRACK, 1.1, head.position);
+    path.point(u + 70, -TRACK, 0.3, head.target.position);
+    head.target.updateMatrixWorld();
+    // light levels: camera position decides exposure
+    const camU = view.mode === 'chase' ? u - 60 : u;
+    const amb = ambientOf(camU);
+    const target = lerp(1.25, 0.52, amb);
+    exposure += (target - exposure) * (1 - Math.exp(-dt / 1.1));
+    renderer.toneMappingExposure = exposure;
+    head.intensity = run.sys.head && run.sys.bat ? lerp(300, 50, amb) : 0;
+    cab.uCab.value = lerp(0.05, 0.26, amb);
+    indoorUniforms.uAmbient.value = 1;
+    if (q.shadows) {
+      sky.sun.target.position.copy(view.mode === 'chase' ? look : eyeW);
+      sky.sun.position.copy(sky.sun.target.position).addScaledVector(sunDir, 700);
+      sky.sun.target.updateMatrixWorld();
+    }
+    hud.t += dt;
+    atcAck = Math.max(0, atcAck - dt);
+    if (started && !run.auto && run.v > 0 && run.kph > run.limit + 0.5 && atcAck <= 0) { shake.bell = (shake.bell || 0) - dt; if (shake.bell <= 0) { sound.bell(); shake.bell = 0.9; } }
+    const inSt = run.state === 'ready' || Math.abs(run.left) < 40;
+    const cst = { v: run.kph, limit: run.limit, notch: notchLabel(run.notch), notchN: run.notch, rev: run.rev, next: '동작', dist: run.state === 'done' ? '도착' : fmtM(run.left), clock: clock(clock0off + run.clock), acc: run.a, sys: run.sys,
+      doorsL: run.door.L, doorsR: run.door.R, psd: run.psd.pos, psdOk: inSt && run.v === 0 && run.inTolerance, inStation: inSt, doorsClosed: run.doorsClosed, psdClosed: run.psdClosed, atc: run.atc };
+    cab.animate(cst, dt);
+    if (hud.t > 0.12) { hud.t = 0; updateHUD(); cab.draw(cst); }
+    sound.update({ v: run.v, inTunnel: amb < 0.5, effort: run.notch === 0 ? 0 : run.notch > 0 ? run.notch / 4 : -run.notch / 7, passing });
+    // speed cues: slight FOV widening and edge blur grow with speed
+    const fovT = baseFov() + (view.mode === 'chase' ? 0 : sp * sp * 6);
+    if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
+    if (blur) { const amt = view.mode === 'chase' ? 0 : clamp((run.v - 6) / 20) * 0.06; blur.uniforms.uAmt.value = amt; blur.enabled = amt > 0.002; }
+    if (composer) composer.render(); else renderer.render(scene, camera);
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.25, (now - last) / 1000); last = now;
+    render(dt);
+    // dynamic resolution
+    ftAcc += dt; ftN++;
+    if (ftAcc > 1.5) {
+      const avg = ftAcc / ftN; ftAcc = 0; ftN = 0;
+      const old = scale;
+      if (avg > 1 / 42 && scale > 0.55) scale = Math.max(0.55, scale - 0.1);
+      else if (avg < 1 / 57 && scale < 1) scale = Math.min(1, scale + 0.05);
+      if (old !== scale) resize();
+      slow = scale <= 0.56 && avg > 1 / 26 ? slow + 1 : 0;
+      if (slow >= 4 && tier !== 'low' && det.auto && !perfHint) { perfHint = true; $('perf').hidden = false; }
+      $('fps').textContent = `${Math.round(1 / avg)} fps · ${Math.round(baseDpr * scale * 100) / 100}×`;
+    }
+    requestAnimationFrame(loop);
+  }
+
+  progress(0.9, '셰이더 컴파일 중');
+  await frame();
+  renderer.compile(scene, camera);
+  render(0.016);
+  progress(1, '준비 완료');
+  $('loading').hidden = true; $('start').hidden = false;
+  $('btnWatch').focus();
+  requestAnimationFrame((t) => { last = t; loop(t); });
+
+  // hooks for automated visual checks
+  window.__app = {
+    jump(s, v = 0) { started = true; $('start').hidden = true; run.reset(false); run.setAuto(true); run.skipToRun(); run.s = s; run.v = v; },
+    view: setView, look(yaw, pitch, dist) { view.yaw = yaw; view.pitch = pitch; if (dist) view.dist = dist; },
+    settle(n = 1) { for (let i = 0; i < n; i++) render(0.5); },
+    render: () => render(0.016), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
+    cab, camera, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
+  };
+}
+
+main().catch((e) => { console.error(e); $('loadText').textContent = '장면을 여는 중 오류가 났습니다: ' + (e.message || e); });

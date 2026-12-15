@@ -1,0 +1,17 @@
+{
+  "name": "subway-driving-sim",
+  "version": "0.3.0",
+  "description": "서울 지하철 4호선 이촌 → 동작 운전 시뮬레이터 (브라우저, three.js)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/sim.mjs",
+    "serve": "cd dist && python3 -m http.server 8765"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "n8ao": "^2.1.1",
+    "three": "^0.187.0"
+  }
+}

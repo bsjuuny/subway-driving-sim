@@ -1,0 +1,53 @@
+import { readFileSync } from 'node:fs';
+import { buildRoute } from '../src/route.js';
+import { Run } from '../src/sim.js';
+const city = JSON.parse(readFileSync(new URL('../assets/city.json', import.meta.url), 'utf8'));
+const R = buildRoute(city);
+const log = (tag, r) => console.log(tag, r.state, r.result ? `${r.result.judge} err ${r.result.errCm} late ${r.result.late} score ${r.result.score} ${r.result.grade} restops ${r.result.restops} wrong ${r.result.wrongSide}` : `s ${r.s.toFixed(2)} v ${r.v.toFixed(2)} left ${r.left.toFixed(2)}`);
+const until = (r, cond, max = 900) => { let t = 0; while (!cond() && t < max) { r.tick(1 / 60); t += 1 / 60; } return t; };
+
+// 1) watch mode: conductor closes doors, auto drives, conductor opens at Dongjak
+{
+  const msgs = []; const r = new Run(R, (e, x) => { if (e === 'msg') msgs.push(x); }); r.reset(false); r.setAuto(true);
+  const t = until(r, () => r.state === 'done');
+  log('WATCH', r); console.log('  t', t.toFixed(0), 'msgs', msgs.join(' / '));
+}
+// 2) assist drive: player powers after the buzzer, assist brakes, conductor opens
+{
+  const ev = []; const r = new Run(R, (e, x) => ev.push(e === 'msg' ? 'msg:' + x : e)); r.reset(false); r.assist = true; r.setAuto(false);
+  r.command(4); r.tick(0.1); console.log('  early power blocked:', ev.filter((e) => e.startsWith('msg')).join(' | '));
+  until(r, () => ev.includes('buzzer'), 60);
+  r.command(3);
+  until(r, () => r.state !== 'ready', 20);
+  until(r, () => r.state === 'stopped' || r.state === 'done' || r.left < 600, 900); r.command(0);
+  until(r, () => r.state === 'done', 900);
+  log('ASSIST', r);
+}
+// 3) challenge cold start: full procedure, manual doors, overrun + reverse correction
+{
+  const msgs = []; const r = new Run(R, (e, x) => { if (e === 'msg') msgs.push(x); }); r.challenge = true; r.assist = false; r.reset(true); r.setAuto(false);
+  r.command(4); r.sw('panup'); r.sw('baton'); r.sw('key'); r.sw('panup'); r.sw('hscbon');
+  until(r, () => r.sys.panto >= 1, 10); r.sw('hscbon'); r.sw('head');
+  r.command(-7); r.sw('brktest'); until(r, () => r.sys.mr >= 600, 30); r.sw('brktest'); r.sw('pboff'); r.setReverser(1);
+  console.log('  block after startup:', r.powerBlock, 'mr', r.sys.mr.toFixed(0));
+  r.openDoors('R'); r.closeDoors(); until(r, () => r.board >= 6.1, 20); r.closeDoors(); until(r, () => r.doorsClosed && r.psdClosed, 10);
+  console.log('  block after doors:', r.powerBlock);
+  r.command(4);
+  until(r, () => r.left < 700 || r.kph > r.limit + 1 && false, 400);
+  // run with a simple bot, deliberately stopping 4 m past the mark
+  let t = 0;
+  while (r.state !== 'stopped' && t < 900) {
+    const rem = r.left + 4, tv = Math.min(r.limit / 3.6 - 0.6, Math.sqrt(2 * 0.55 * Math.max(0, rem - 0.2)));
+    if (rem < 0.15) r.command(-7);
+    else if (r.v > tv + 0.3) r.command(-Math.min(7, Math.max(2, Math.round((r.v - tv) * 4 + 3))));
+    else if (r.v < tv - 1) r.command(rem < 15 ? 1 : 4);
+    else r.command(0);
+    r.tick(1 / 60); t += 1 / 60;
+  }
+  log('  stopped', r);
+  r.command(-7); r.openDoors('R'); r.tick(0.5); r.closeDoors(); until(r, () => r.doorsClosed, 5);
+  r.setReverser(-1); r.command(1); until(r, () => r.left > -1.6 || r.v > 1, 60); r.command(0); until(r, () => r.left > -0.5, 60); r.command(-4); until(r, () => r.v === 0, 10);
+  log('  corrected', r);
+  r.setReverser(1); r.openDoors('L'); r.closeDoors(); until(r, () => r.doorsClosed, 5); r.openDoors('R'); until(r, () => r.state === 'done', 10);
+  log('CHALLENGE-COLD', r); console.log('  msgs:', msgs.slice(0, 12).join(' / '));
+}

@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>4호선 이촌 → 동작 운전 확인 장면</title>
+<meta name="claude:search" content="A browser 3D subway driving prototype: drive or auto-ride a Line 4 style train from an underground station through a tunnel and across a river bridge at sunset. The page shows a driver's cab view with speedometer, master controller lever, speed limits and a stopping score. Similar to train simulator games such as Densha de GO.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#eef3f7;--dim:#9fb0bd;--panel:rgba(9,14,22,.72);--line:#00a5de;--amber:#ffc83d;--red:#ff5a3c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#07090d;color:var(--ink);font:15px/1.45 "Noto Sans KR",system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select{font:inherit;color:inherit}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#world{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+.panel{background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.08);border-radius:14px}
+#loading{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(120% 90% at 70% 80%,#5a2f2a 0%,#1b1724 45%,#07090d 100%);z-index:20}
+#loading .box{width:min(420px,86vw)}
+#loading h1{font-size:clamp(28px,6vw,44px);line-height:1.08;margin:0 0 10px;font-weight:900;letter-spacing:-.02em}
+#loadText{color:var(--dim);font-size:14px;margin-top:10px}
+.bar{height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+#barFill{height:100%;width:0;background:linear-gradient(90deg,var(--line),#7fe0ff);transition:width .3s}
+</style>
+<canvas id="world" tabindex="0" aria-label="운전실 3D 장면"></canvas>
+<div id="loading"><div class="box"><h1>이촌 → 동작<br>해 질 녘 운행</h1><div class="bar"><div id="barFill"></div></div><div id="loadText">불러오는 중</div></div></div>
+
+<style>
+#start{position:fixed;inset:0;z-index:15;display:flex;align-items:flex-end;padding:clamp(16px,4vw,48px);padding-bottom:max(clamp(16px,4vw,48px),env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(7,9,13,0) 30%,rgba(7,9,13,.86) 100%)}
+#start .in{max-width:640px}
+.badge{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--line);color:#fff;font-weight:900;font-size:16px;flex:none}
+.kicker{display:flex;gap:10px;align-items:center;color:var(--dim);font-size:14px;margin-bottom:10px}
+#start h2{font-size:clamp(34px,7vw,52px);line-height:1.05;margin:0 0 12px;font-weight:900;letter-spacing:-.02em}
+#start p{color:#cdd6dd;margin:0 0 20px;max-width:56ch}
+#start .mode-note{margin:14px 0 0;font-size:14px;color:var(--dim)}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.btn{min-height:44px;padding:10px 18px;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);cursor:pointer;font-weight:600}
+.btn:hover{background:rgba(255,255,255,.14)}
+.btn:focus-visible,#lever:focus-visible{outline:3px solid var(--line);outline-offset:2px}
+.btn.primary{background:var(--line);border-color:var(--line);color:#fff}
+.btn.on{border-color:var(--line);box-shadow:inset 0 0 0 1px var(--line)}
+.keys{margin-top:18px;color:var(--dim);font-size:13px}
+.keys b{display:inline-block;min-width:22px;padding:0 6px;border-radius:5px;background:rgba(255,255,255,.12);color:#fff;font-weight:600;text-align:center;margin-right:3px}
+.note{font-size:13px;color:var(--dim);margin-top:10px}
+@media (pointer:coarse){.keys{display:none}}
+</style>
+<div id="start" hidden><div class="in">
+  <div class="kicker"><span class="badge">4</span>서울 지하철 4호선 · 431 동작 방면</div>
+  <h2>이촌역을 출발해<br>동작대교로</h2>
+  <p>지하 이촌역에서 출발해 터널을 빠져나오면 해 질 녘 한강 위 동작대교가 펼쳐집니다. 동작역 정지선에 맞춰 세워 보세요.</p>
+  <div class="row"><button class="btn primary" id="btnChal">도전 모드</button><button class="btn" id="btnDrive">직접 운전 (정차 보조)</button><button class="btn" id="btnWatch">자동 운전으로 감상</button></div>
+  <label class="coldOpt"><input type="checkbox" id="coldStart"> 기동부터 하기 <small>배터리 · 운전실 키 · 판토그래프 · 주차단기 · 제동 시험 · 주차제동 완해 · 방향제어기 (도전·직접 운전)</small></label>
+  <p class="mode-note"><b>도전 모드</b>는 「전차로 GO!」처럼 보조 없이 직접 세워요. 제한속도를 넘으면 ATC가 울리고 제동이 걸리며, 정지선 오차와 정시 도착으로 등급이 매겨져요. 출입문과 스크린도어도 직접 열고 닫아요. 정위치(±60cm)를 벗어나면 스크린도어가 열리지 않아요.</p>
+  <div class="keys"><b>W</b><b>S</b> 가속·제동 &nbsp; <b>Space</b> 중립 &nbsp; <b>E</b> 비상제동 &nbsp; <b>P</b> 우측 문 열림 &nbsp; <b>Q</b> 좌측 문 열림 &nbsp; <b>X</b> 문 닫힘 &nbsp; <b>U</b> 재개폐 &nbsp; <b>1</b><b>2</b><b>3</b> 방향 후·중·전 &nbsp; <b>F</b> 기적 &nbsp; <b>G</b> 운전대 패널 &nbsp; <b>V</b> 시점 &nbsp; 운전실의 버튼·레버는 직접 눌러도 돼요</div>
+  <div class="note">화질 <span id="qualityNow"></span> · 지도 데이터 © <a href="https://www.openstreetmap.org/copyright" style="color:inherit">OpenStreetMap 기여자</a> (ODbL). 선로 높이와 구조물 세부는 게임에 맞게 단순화했습니다.</div>
+</div></div>
+
+<style>
+.hud{position:fixed;z-index:5;pointer-events:none;transition:opacity .3s}
+.hud > *{pointer-events:auto}
+#tl,#bl,#chal,#hint,#toast,#stopBar,#coach,#warn{pointer-events:none!important}
+body:not(.running) .hud{opacity:0;pointer-events:none}
+body.running.clean .hud{opacity:0}
+#tl{top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));padding:10px 14px;display:grid;gap:2px}
+#tl .route{display:flex;gap:8px;align-items:center;font-weight:700;font-size:16px}
+#tl .badge{width:24px;height:24px;font-size:13px}
+#tl .sub{color:var(--dim);font-size:13px}
+#tl .next{font-size:20px;font-weight:700}
+#tl .next span{color:var(--line)}
+#tr{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:62vw}
+#tr .btn{background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:8px 14px;font-size:14px}
+#bl{left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));padding:12px 16px 12px 12px;display:flex;gap:14px;align-items:center}
+.gauge{position:relative;width:132px;height:132px;flex:none}
+.gauge .dial{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from -120deg,rgba(255,255,255,.16) 0deg 240deg,transparent 240deg);-webkit-mask:radial-gradient(circle,transparent 57%,#000 58%);mask:radial-gradient(circle,transparent 57%,#000 58%)}
+#needle,#limTick{position:absolute;left:50%;top:6px;width:3px;height:60px;margin-left:-1.5px;transform-origin:50% 60px;border-radius:2px}
+#needle{background:#fff;box-shadow:0 0 8px rgba(255,255,255,.6)}
+#limTick{background:var(--amber);height:16px;width:6px;margin-left:-3px}
+#speedBox{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+#speed{font-size:40px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+#speedBox.over #speed{color:var(--red)}
+#speedBox small{display:block;color:var(--dim);font-size:11px}
+.lim{display:grid;gap:6px}
+.limbox{display:flex;align-items:center;gap:8px}
+#limit{display:inline-grid;place-items:center;min-width:48px;height:48px;border-radius:50%;border:4px solid var(--amber);font-weight:900;font-size:19px}
+.limbox small{color:var(--dim);font-size:12px;line-height:1.2}
+#nextLim{font-size:12px;color:var(--amber);font-weight:700;border:1px solid rgba(255,200,61,.5);border-radius:8px;padding:3px 7px;margin-left:4px}
+#notches{display:flex;gap:2px;flex-wrap:wrap;max-width:250px}
+#notches span{font-size:11px;padding:2px 5px;border-radius:5px;color:var(--dim);background:rgba(255,255,255,.06);font-variant-numeric:tabular-nums}
+#notches span.on{background:var(--line);color:#fff;font-weight:700}
+#notches span[data-n="-8"].on{background:var(--red)}
+#dist{font-weight:700;font-variant-numeric:tabular-nums}
+#lever{right:max(14px,env(safe-area-inset-right));top:50%;transform:translateY(-42%);width:64px;height:min(46vh,340px);touch-action:none;cursor:ns-resize}
+#lever .track{position:absolute;left:50%;top:0;bottom:0;width:10px;margin-left:-5px;border-radius:5px;background:linear-gradient(180deg,#46c9ff 0%,#46c9ff 30%,#bcc6cd 33.3%,#ff9b3d 36%,#ff6b3d 90%,#ff3b2f 100%);opacity:.9}
+#knob{position:absolute;left:50%;top:33.3%;transform:translate(-50%,-50%);width:58px;height:34px;border-radius:9px;background:#f3f5f7;color:#0b1016;font-weight:900;font-size:14px;display:grid;place-items:center;box-shadow:0 4px 14px rgba(0,0,0,.45);transition:top .12s}
+#lever .lab{position:absolute;right:68px;font-size:11px;color:var(--dim);white-space:nowrap}
+#stopBar{left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(420px,60vw);padding:10px 14px}
+#stopBar .scale{position:relative;height:14px;border-radius:7px;background:linear-gradient(90deg,rgba(255,255,255,.08),rgba(0,165,222,.35) 47%,rgba(0,165,222,.35) 53%,rgba(255,255,255,.08));margin-top:6px}
+#stopBar .scale::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;background:#fff}
+#stopMark{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--amber);left:50%}
+#stopTxt{font-size:13px;text-align:center}
+#hint{left:50%;top:38%;transform:translateX(-50%);padding:10px 16px;font-weight:600;text-align:center}
+#drive{right:calc(max(14px,env(safe-area-inset-right)) + 78px);top:50%;transform:translateY(-42%);display:grid;gap:8px}
+.dbtn{width:64px;height:58px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#fff;font-weight:900;font-size:20px;cursor:pointer;display:grid;place-items:center;line-height:1;touch-action:manipulation}
+.dbtn small{font-size:11px;font-weight:600;color:var(--dim);margin-top:3px}
+.dbtn.up{border-color:#46c9ff}.dbtn.dn{border-color:#ff9b3d}.dbtn.eb{background:#7a1f16;border-color:#ff5a3c;font-size:16px;height:44px}
+.dbtn:active{transform:scale(.96)}
+.dbtn:focus-visible{outline:3px solid var(--line);outline-offset:2px}
+body.auto #drive{opacity:.55}
+#coach{left:50%;top:max(84px,env(safe-area-inset-top));transform:translateX(-50%);padding:12px 16px;font-size:14px;max-width:min(560px,90vw);text-align:center}
+#coach kbd{display:inline-block;padding:0 6px;border-radius:5px;background:rgba(255,255,255,.14);font:600 12px/1.6 inherit}
+@media (max-width:720px){#drive{right:calc(max(10px,env(safe-area-inset-right)) + 62px);gap:6px}.dbtn{width:54px;height:50px;font-size:17px}#coach{font-size:12px}}
+@media (pointer:coarse){#coach kbd,#coach .kb{display:none}}
+#chal{left:50%;top:max(12px,env(safe-area-inset-top));transform:translateX(-50%);display:grid;grid-template-columns:auto auto;gap:0 12px;align-items:baseline;padding:8px 16px}
+#chal span{font-size:12px;color:var(--dim)}#chal b{font-size:26px;font-weight:900;font-variant-numeric:tabular-nums;text-align:right}
+#chal b.late{color:var(--red)}
+#warn{left:50%;top:34%;transform:translateX(-50%);padding:10px 18px;border-radius:12px;background:rgba(190,30,20,.85);color:#fff;font-weight:900;font-size:20px;letter-spacing:.02em;animation:blink .5s steps(2) infinite}
+@keyframes blink{50%{opacity:.35}}
+body.challenge #coach{top:max(96px,env(safe-area-inset-top))}
+#resJudge{font-size:34px;font-weight:900;line-height:1.1;margin:4px 0 2px}
+#resJudge.good{color:#7fe0ff}#resJudge.bad{color:var(--red)}
+#resGrade{display:inline-grid;place-items:center;width:58px;height:58px;border-radius:12px;background:var(--line);font-size:34px;font-weight:900;float:right}
+#perf{left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 150px);transform:translateX(-50%);padding:10px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:92vw;font-size:14px}
+#fps{position:fixed;right:10px;bottom:6px;font-size:11px;color:rgba(255,255,255,.4);z-index:4;pointer-events:none}
+#menu{position:fixed;z-index:12;top:max(60px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));width:min(320px,92vw);padding:16px;display:grid;gap:12px}
+#menu h3{margin:0;font-size:16px}
+#menu label{display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:44px}
+#menu select{min-height:40px;border-radius:10px;background:#141c27;border:1px solid rgba(255,255,255,.16);padding:0 10px;font-size:16px}
+#menu input[type=checkbox]{width:22px;height:22px;accent-color:var(--line)}
+#menu .help{font-size:13px;color:var(--dim)}
+#result{position:fixed;z-index:14;inset:0;display:grid;place-items:center;background:rgba(7,9,13,.45)}
+#result .card{width:min(420px,92vw);padding:22px}
+#result h3{margin:0 0 4px;font-size:15px;color:var(--dim);font-weight:500}
+#resScore{font-size:44px;font-weight:900;line-height:1}
+#result dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:16px 0}
+#result dt{color:var(--dim)}#result dd{margin:0;font-weight:700;text-align:right}
+#result .mode{font-size:13px;color:var(--dim);margin-bottom:14px}
+@media (max-width:720px){
+  #tl{padding:8px 10px}#tl .next{font-size:16px}#tl .sub{font-size:12px}
+  #tr{max-width:56vw}#tr .btn{padding:6px 10px;font-size:12px;min-height:36px}
+  .gauge{width:96px;height:96px}#needle{height:44px;transform-origin:50% 44px}#speed{font-size:28px}
+  #bl{padding:8px;gap:8px}#notches{display:none}#limit{min-width:38px;height:38px;font-size:15px;border-width:3px}
+  #lever{width:54px;height:min(40vh,260px)}#knob{width:50px;height:30px;font-size:12px}#lever .lab{display:none}
+  #stopBar{bottom:auto;top:max(70px,env(safe-area-inset-top));width:70vw}
+}
+@media (max-width:520px){
+  #tl{max-width:56vw}#tl .route{font-size:14px}
+  #chal{left:auto;right:max(10px,env(safe-area-inset-right));transform:none;padding:6px 10px}#chal b{font-size:18px}#chal span{font-size:11px}
+  #tr{top:calc(max(12px,env(safe-area-inset-top)) + 84px);left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));max-width:none;justify-content:flex-start;gap:6px}
+  #coach{top:calc(max(12px,env(safe-area-inset-top)) + 130px)!important;font-size:12px;padding:8px 10px}
+  #warn{font-size:16px;top:42%}
+  #stopBar{top:calc(max(12px,env(safe-area-inset-top)) + 130px)}
+}
+@media (max-height:440px){#tl .sub{display:none}.gauge{width:84px;height:84px}#needle{height:38px;transform-origin:50% 38px}#speed{font-size:24px}#lever{height:62vh}}
+
+#hint{top:33%}
+#doorBar{left:50%;transform:translateX(-50%);bottom:calc(max(18px,env(safe-area-inset-bottom)) + 70px);display:flex;gap:8px}
+.dbtn.sm{width:64px;height:50px;font-size:15px}.dbtn small{font-size:10px;font-weight:600;color:var(--dim);margin-top:2px}
+.dbtn.cl{color:#ff9a8a}
+body.auto #doorBar{opacity:.35}
+#toast{left:50%;transform:translateX(-50%);bottom:calc(max(18px,env(safe-area-inset-bottom)) + 132px);padding:10px 16px;border-radius:12px;background:rgba(20,24,30,.92);border:1px solid rgba(255,255,255,.14);font-weight:600;font-size:14px;max-width:min(560px,90vw);text-align:center}
+#tip{position:fixed;z-index:9;pointer-events:none;padding:5px 9px;border-radius:8px;background:rgba(10,12,16,.9);color:#fff;font-size:13px;font-weight:600;white-space:nowrap;border:1px solid rgba(255,255,255,.15)}
+#tip small{display:block;color:var(--dim);font-weight:500;font-size:11px}
+#cabPanel{position:fixed;z-index:8;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(720px,96vw);max-height:70vh;overflow:auto;padding:12px 14px}
+#cabPanel .cph{display:flex;gap:10px;align-items:center;margin-bottom:6px}#cabPanel .cph span{color:var(--dim);font-size:12px;flex:1}
+#cabPanel .cpg{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+#cabPanel h4{margin:0;width:84px;font-size:13px;color:var(--dim)}
+#cabPanel .cpg button{min-height:40px;padding:6px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#fff;font-weight:600;font-size:13px;cursor:pointer}
+#cabPanel .cpg button.g{border-color:rgba(60,220,110,.55)}#cabPanel .cpg button.r{border-color:rgba(255,90,70,.55)}#cabPanel .cpg button.y{border-color:rgba(255,190,60,.55)}
+#cabPanel .cpg button.on{background:rgba(255,255,255,.22)}
+.coldOpt{display:block;margin:10px 0 4px;font-weight:600;cursor:pointer}.coldOpt small{display:block;color:var(--dim);font-weight:500;margin:2px 0 0 24px}
+canvas.over{cursor:pointer}
+@media (max-width:720px){#doorBar{bottom:auto;top:34%;left:max(10px,env(safe-area-inset-left));transform:none;flex-direction:column;gap:6px}.dbtn.sm{width:54px;height:44px}#toast{bottom:auto;top:40%}#hint{top:30%;font-size:13px}}
+</style>
+<div class="hud panel" id="tl">
+  <div class="route"><span class="badge">4</span>이촌 → 동작</div>
+  <div class="next">다음 역 <span>동작</span> · <span id="dist">-</span></div>
+  <div class="sub"><span id="clock">17:12:30</span> · <span id="due">출발 대기</span></div>
+</div>
+<div class="hud" id="tr">
+  <button class="btn on" id="btnAuto">자동 운전</button>
+  <button class="btn" id="btnRate">1×</button>
+  <button class="btn" id="btnView">시점 · 운전실</button>
+  <button class="btn" id="btnPanel">운전대</button>
+  <button class="btn on" id="btnSound">소리 켬</button>
+  <button class="btn" id="btnMenu" aria-label="메뉴">☰ 메뉴</button>
+</div>
+<div class="hud panel" id="bl">
+  <div class="gauge" aria-hidden="true"><div class="dial"></div><div id="limTick"></div><div id="needle"></div><div id="speedBox"><div><div id="speed">0</div><small>km/h</small></div></div></div>
+  <div class="lim">
+    <div class="limbox"><span id="limit">45</span><small>ATC<br>제한속도</small><span id="nextLim" hidden></span></div>
+    <div id="notches" aria-label="제어 단계"></div>
+  </div>
+</div>
+<div class="hud" id="lever" role="slider" tabindex="0" aria-label="주간제어기" aria-valuemin="-8" aria-valuemax="4" aria-valuenow="0">
+  <div class="track"></div>
+  <span class="lab" style="top:0">가속 P4</span><span class="lab" style="top:31%">중립</span><span class="lab" style="bottom:0">비상</span>
+  <div id="knob">N</div>
+</div>
+<div class="hud" id="drive">
+  <button class="dbtn up" id="bPow" aria-label="가속 단계 올리기">▲<small>가속</small></button>
+  <button class="dbtn" id="bNeu" aria-label="중립">N<small>중립</small></button>
+  <button class="dbtn dn" id="bBrk" aria-label="제동 단계 올리기">▼<small>제동</small></button>
+  <button class="dbtn eb" id="bEB" aria-label="비상 제동">EB</button>
+</div>
+<div class="hud panel" id="chal" hidden><span>도착 예정까지</span><b id="cdown">2:30</b><span>남은 거리</span><b id="cdist">-</b></div>
+<div class="hud" id="warn" hidden>제한속도 초과</div>
+<div class="hud panel" id="coach" hidden><b>직접 운전</b> ▲ 가속 · ▼ 제동 · N 중립 버튼, 오른쪽 레버, 또는 키보드 <kbd>W</kbd>/<kbd>S</kbd>(↑/↓) · <kbd>Space</kbd> 중립 · <kbd>E</kbd> 비상제동<br>속도계 옆 노란 숫자(제한속도)를 넘지 않게 달리고, 동작역 정지선에 맞춰 세워 보세요.<br>출입문 <kbd>P</kbd> 오른쪽 열기 · <kbd>X</kbd> 닫기 · <kbd>G</kbd> 운전대 패널 · 운전실의 버튼과 레버는 직접 눌러도 돼요</div>
+<div class="hud panel" id="stopBar" hidden><div id="stopTxt"></div><div class="scale"><div id="stopMark"></div></div></div>
+<div class="hud panel" id="hint" hidden></div>
+<div class="hud" id="doorBar">
+  <button class="dbtn sm" id="dOpenL" aria-label="좌측 출입문 열림">◀<small>좌 열림</small></button>
+  <button class="dbtn sm cl" id="dClose" aria-label="출입문 닫힘">▶◀<small>닫힘</small></button>
+  <button class="dbtn sm" id="dOpenR" aria-label="우측 출입문 열림">▶<small>우 열림</small></button>
+  <button class="dbtn sm" id="dHorn" aria-label="기적">♪<small>기적</small></button>
+</div>
+<div class="hud" id="toast" hidden></div>
+<div id="tip" hidden></div>
+<div class="panel" id="cabPanel" hidden>
+  <div class="cph"><b>운전대 패널</b><span>운전실의 버튼과 같은 조작이에요</span><button class="btn" id="cabPanelClose">닫기</button></div>
+  <div class="cpg"><h4>기동</h4>
+    <button data-act="baton" class="g">배터리 투입</button><button data-act="batoff" class="r">배터리 차단</button>
+    <button data-act="key" class="y">운전실 키</button>
+    <button data-act="panup" class="g">판토 상승</button><button data-act="pandn" class="r">판토 하강</button>
+    <button data-act="hscbon" class="g">주차단기 투입</button><button data-act="hscboff" class="r">주차단기 차단</button>
+    <button data-act="brktest" class="y">제동 시험</button>
+    <button data-act="pbon" class="y">주차제동 체결</button><button data-act="pboff">주차제동 완해</button></div>
+  <div class="cpg"><h4>방향제어기</h4>
+    <button data-act="rev-1">후진</button><button data-act="rev0">중립</button><button data-act="rev1">전진</button></div>
+  <div class="cpg"><h4>출입문</h4>
+    <button data-act="dopenL" class="g">좌측 열림</button><button data-act="dopenR" class="g">우측 열림</button>
+    <button data-act="dclose" class="r">닫힘</button><button data-act="reopenR" class="y">재개폐</button></div>
+  <div class="cpg"><h4>기타</h4>
+    <button data-act="horn">기적</button><button data-act="head">전조등</button><button data-act="wiper">와이퍼</button><button data-act="light">객실등</button>
+    <button data-act="atcack">ATC 확인</button><button data-act="bcast">안내방송</button><button data-act="buzzer">차장 부저</button><button data-act="eb" class="r">비상제동</button></div>
+</div>
+<div id="fps"></div>
+<div class="hud panel" id="perf" hidden>이 기기에서는 화면이 버벅일 수 있어요. <button class="btn" id="perfLow">화질 한 단계 낮추기</button> <button class="btn" id="perfClose">그대로 두기</button></div>
+
+<div class="panel" id="menu" hidden>
+  <h3>운행 메뉴</h3>
+  <label>화질 <select id="qualitySel"><option value="auto">자동</option><option value="low">낮음</option><option value="mid">중간</option><option value="high">높음</option></select></label>
+  <label>정차 보조 <input type="checkbox" id="assist" checked></label>
+  <div class="row"><button class="btn" id="btnRestart">처음부터</button><button class="btn" id="btnHide">정보 숨기기</button><button class="btn" id="menuClose">닫기</button></div>
+  <div class="help">지도 데이터 © OpenStreetMap 기여자, ODbL 1.0. 화질을 바꾸면 장면을 다시 불러옵니다. 자동 화질은 기기 성능을 보고 정하며, 달리는 중에도 해상도를 조절합니다. H 키로 정보를 숨기거나 다시 표시합니다.</div>
+</div>
+
+<div id="result" hidden><div class="panel card">
+  <div id="resGrade">-</div>
+  <h3>동작역 도착</h3>
+  <div id="resJudge"></div>
+  <div><span id="resScore">0</span> 점</div>
+  <dl><dt>정차 오차</dt><dd><span id="resErr"></span> · <span id="resErrNote"></span></dd><dt>소요 시간</dt><dd><span id="resTime"></span> · <span id="resLate"></span></dd><dt>승차감</dt><dd id="resComfort"></dd><dt>ATC 제동</dt><dd id="resAtc"></dd><dt>출입문 취급</dt><dd id="resDoor"></dd></dl>
+  <div class="mode" id="resMode"></div>
+  <div class="row"><button class="btn primary" id="btnAgain">다시 달리기</button></div>
+</div></div>
+
+<script>/*BUNDLE*/</script>
+</body>
+</html>
