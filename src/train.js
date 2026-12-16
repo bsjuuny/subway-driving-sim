@@ -52,7 +52,7 @@ function trainMaterials(lead, mid) {
     if (r) repl.set(name, r);
   }
   // sky reflections: off where the sky cannot be seen (tunnels, stations), and on the windscreen seen from inside
-  repl.reflect = (open, inCab) => { glass.envMapIntensity = 1.2 * open; wind.envMapIntensity = (inCab ? 0.12 : 1.0) * open; const b = repl.get('body'); if (b) b.envMapIntensity = 0.9 * open; };
+  repl.reflect = (open, inCab) => { glass.envMapIntensity = 1.2 * open; wind.envMapIntensity = (inCab ? 0.12 : 1.0) * open; const b = repl.get('body'); if (b) { b.envMapIntensity = 0.9 * open * (inCab ? 0.15 : 1); b.roughness = inCab ? 0.85 : 0.34; b.metalness = inCab ? 0.1 : 0.45; } };   // from the cab only the shell's window reveals show: keep low sun from turning them into a glowing line
   return repl;
 }
 

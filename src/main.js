@@ -63,7 +63,7 @@ async function main() {
   let scale = 1, shadowTexel = 0.1;
   renderer.setPixelRatio(baseDpr);
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
-  renderer.shadowMap.enabled = q.shadows; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = q.shadows; renderer.shadowMap.type = THREE.PCFShadowMap;   // PCFSoft was removed in three r18x: setting it made shaders built before the first shadow pass use the wrong sampler, and WebGL dropped those draws (see-through cars)
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(58, 1, 0.3, 13000);   // tight near/far keeps distant depth stable (no z-fighting shimmer)
@@ -115,13 +115,25 @@ async function main() {
   const outdoor = scene.children.slice(outdoorFrom).filter((o) => !o.isLight);
   // the river's mirror pass redraws the scene: leave out small things that barely show in it (trees, people, rain).
   // It must run every frame: the mirror's texture matrix follows the camera, and a stale one makes reflections jump.
+  // The mirror pass used to run from inside the main render (Water's onBeforeRender). With a multisampled
+  // render target (mid/high quality) that switch in the middle of a pass resolved and invalidated the
+  // half-drawn picture, so things drawn before the river (nearby cars) came out as see-through ghosts.
+  // Now it runs on its own, once per frame, before the main render.
+  let reflect = () => {};
   if (water.water.onBeforeRender && water.water.material.uniforms?.mirrorSampler) {
     const mirror = water.water.onBeforeRender.bind(water.water);
+    water.water.onBeforeRender = () => {};
     let skip = null;
-    water.water.onBeforeRender = (...a) => {
+    const fr = new THREE.Frustum(), pm = new THREE.Matrix4();
+    reflect = (cam) => {
+      const w = water.water;
+      for (let o = w; o; o = o.parent) if (!o.visible) return;
+      cam.updateMatrixWorld(); w.updateMatrixWorld();
+      fr.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+      if (!fr.intersectsObject(w)) return;
       if (!skip) { skip = []; scene.traverse((o) => { if (o.userData.noReflect) skip.push(o); }); }
       const was = skip.map((o) => o.visible); skip.forEach((o) => { o.visible = false; });
-      mirror(...a);
+      mirror(renderer, scene, cam);
       skip.forEach((o, i) => { o.visible = was[i]; });
     };
   }
@@ -681,6 +693,7 @@ async function main() {
       camera.up.set(0, 1, 0).applyMatrix4(M);
       camera.lookAt(look.copy(eyeW).add(dir));
     }
+    if (window.__camOverride) { const o = window.__camOverride; camera.position.set(...o.pos); camera.up.set(0, 1, 0); camera.lookAt(...o.target); eyeW.copy(camera.position); }
     // headlight
     path.point(u + 0.4 * D.dir, D.lat, 1.1, head.position);
     path.point(u + 70 * D.dir, D.lat, 0.3, head.target.position);
@@ -746,6 +759,7 @@ async function main() {
       cab.group.visible = vis; renderer.shadowMap.autoUpdate = su;
     }
     cab.setCctv(showCctv ? cctvRT.texture : null, showCctv ? (stHere === SS.start ? D.from : D.to) : null);
+    reflect(camera);
     if (composer) composer.render(); else renderer.render(scene, camera);
   }
 
@@ -785,7 +799,7 @@ async function main() {
     view: setView, look(yaw, pitch, dist) { view.yaw = yaw; view.pitch = pitch; if (dist) view.dist = dist; },
     settle(n = 1) { for (let i = 0; i < n; i++) render(0.5); },
     scene, render: () => render(0.016), info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, progs: renderer.info.programs.length }), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
-    cab, camera, pax, ichon, dongjak, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
+    cab, camera, pax, ichon, dongjak, get ao() { return ao; }, get bloom() { return bloom; }, get blur() { return blur; }, get composer() { return composer; }, pick(x, y) { ndc.set(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); return ray.intersectObjects(scene.children, true).slice(0, 3).map((h) => h.object.name + '|' + (h.object.material && h.object.material.name) + '|' + h.distance.toFixed(2)); }, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
   };
 }
 
