@@ -86,7 +86,7 @@ export function cutMask(path, u0, u1, half) {
 }
 
 export function buildTerrain(scene, terrain, groundTex, T, mask, tier) {
-  const step = tier === 'low' ? 20 : tier === 'mid' ? 16 : 10;
+  const step = tier === 'low' ? 20 : tier === 'mid' ? 12 : 8;
   const { X0, Z0, X1, Z1 } = terrain;
   const nx = Math.ceil((X1 - X0) / step), nz = Math.ceil((Z1 - Z0) / step);
   const g = new THREE.PlaneGeometry(X1 - X0, Z1 - Z0, nx, nz); g.rotateX(-Math.PI / 2);

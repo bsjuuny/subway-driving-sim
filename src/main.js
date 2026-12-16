@@ -113,12 +113,12 @@ async function main() {
   buildTrees(scene, city, tier);
   const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), makeFleet, tier);
   const outdoor = scene.children.slice(outdoorFrom).filter((o) => !o.isLight);
-  // the river's mirror pass redraws the scene: refresh it every other frame and leave out small things
+  // the river's mirror pass redraws the scene: leave out small things that barely show in it (trees, people, rain).
+  // It must run every frame: the mirror's texture matrix follows the camera, and a stale one makes reflections jump.
   if (water.water.onBeforeRender && water.water.material.uniforms?.mirrorSampler) {
     const mirror = water.water.onBeforeRender.bind(water.water);
-    let n = 0, skip = null;
+    let skip = null;
     water.water.onBeforeRender = (...a) => {
-      if (n++ % 2) return;
       if (!skip) { skip = []; scene.traverse((o) => { if (o.userData.noReflect) skip.push(o); }); }
       const was = skip.map((o) => o.visible); skip.forEach((o) => { o.visible = false; });
       mirror(...a);
