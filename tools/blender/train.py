@@ -37,6 +37,7 @@ M = dict(
     btn_r=mat('btn_red', (0.6, 0.1, 0.08), 0, 0.3, emit=(1, 0.2, 0.1), emit_strength=2),
     btn_y=mat('btn_yellow', (0.7, 0.55, 0.1), 0, 0.3, emit=(1, 0.75, 0.2), emit_strength=2),
     btn_w=mat('btn_white', (0.75, 0.75, 0.72), 0, 0.4),
+    btn_b=mat('btn_blue', (0.08, 0.32, 0.62), 0, 0.45),
     seatcab=mat('cabseat', (0.12, 0.13, 0.15), 0, 0.8),
     windscreen=mat('windscreen', (0.6, 0.65, 0.68), 0, 0.03),
 )
@@ -354,7 +355,9 @@ def controls():
     shaft = cyl('mcs', (0, 0.11, 0), 0.016, 0.22, 'y', M['steel'], 10)
     grip = box('mcg', (0, 0.23, 0), (0.17, 0.045, 0.055), M['rubber'], bevel=0.018)
     knob = box('mcd', (0, 0.255, 0), (0.05, 0.01, 0.03), M['btn_y'])
-    c.append(part('ctl_mc', [shaft, grip, knob], (1.05, 1.965, 8.56)))
+    # dead-man grip: a sprung sleeve under the handle the driver keeps squeezed
+    dm = box('mcdm', (0, 0.198, 0.0), (0.13, 0.022, 0.07), M['btn_b'], bevel=0.008)
+    c.append(part('ctl_mc', [shaft, grip, knob, dm], (1.05, 1.965, 8.56)))
     # direction controller (reverser): small lever, forward = 전진
     rs = cyl('rvs', (0, 0.06, 0), 0.011, 0.12, 'y', M['steel'], 8)
     rh = box('rvh', (0, 0.125, 0), (0.035, 0.05, 0.022), M['btn_w'], bevel=0.008)
@@ -366,6 +369,7 @@ def controls():
     # desk buttons: left wing, in front of the driver, right wing
     for name, x, z, m, r in [
         ('btn_horn', 1.32, 8.72, M['dark'], 0.03), ('btn_pbon', 0.92, 9.12, M['btn_y'], 0.02), ('btn_pboff', 1.06, 9.12, M['btn_w'], 0.02),
+        ('btn_ato1', 0.74, 8.66, M['btn_g'], 0.022), ('btn_ato2', 0.6, 8.66, M['btn_g'], 0.022),
         ('btn_atcack', 0.42, 8.66, M['btn_w'], 0.02), ('btn_bcast', 0.28, 8.66, M['btn_w'], 0.02), ('btn_buzzer', 0.14, 8.66, M['btn_y'], 0.02),
         ('btn_baton', -0.74, 8.68, M['btn_g'], 0.02), ('btn_batoff', -0.86, 8.68, M['btn_r'], 0.02),
         ('btn_panup', -1.02, 8.68, M['btn_g'], 0.02), ('btn_pandn', -1.14, 8.68, M['btn_r'], 0.02),
@@ -415,11 +419,16 @@ def cab_interior():
     top.rotation_euler = DESK
     p.append(top)
     # screens in bezels
+    # one integrated display housing holding both LCDs (ATC on the left, TCMS touch screen on the right)
+    hous = box('dhous', (0.15, 1.925, 9.03), (1.56, 0.36, 0.06), M['rubber'], bevel=0.015)
+    hous.rotation_euler = (math.radians(66), 0, 0); p.append(hous)
     for x, nm, w in [(0.55, 'screen1', 0.55), (-0.22, 'screen2', 0.62)]:
-        bez = box('bezel', (x, 1.93, 9.02), (w + 0.06, 0.34, 0.04), M['cabtrim'], bevel=0.01)
-        bez.rotation_euler = (math.radians(66), 0, 0); p.append(bez)
         scr = box(nm, (x, 1.935, 9.0), (w, 0.29, 0.012), M[nm])
         scr.rotation_euler = (math.radians(66), 0, 0); p.append(scr)
+    # platform CCTV monitor on an arm by the right pillar
+    p.append(box('cctvarm', (-1.12, 2.3, 9.2), (0.04, 0.3, 0.04), M['cabtrim']))
+    mon = box('cctv', (-1.05, 2.5, 9.14), (0.4, 0.26, 0.05), M['rubber'], bevel=0.012)
+    mon.rotation_euler = (math.radians(-5), 0, math.radians(-51)); p.append(mon)
     # master controller housing on the left wing, with a slotted gate
     p.append(box('mcbase', (1.05, 1.9, 8.56), (0.3, 0.1, 0.56), M['cabtrim'], bevel=0.025))
     p.append(box('mcslot', (1.05, 1.952, 8.56), (0.04, 0.006, 0.46), M['rubber']))

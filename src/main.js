@@ -325,6 +325,7 @@ async function main() {
       case 'atcack': atcAck = 6; toast('ATC 경보 확인'); break;
       case 'bcast': sound.chime(); toast(run.state === 'run' ? `안내방송: 다음 역은 ${D.to}역입니다` : '안내방송: 출입문 닫습니다'); break;
       case 'buzzer': sound.buzzer(); break;
+      case 'ato1': case 'ato2': if (!run.auto) { run.setAuto(true); toast('ATO 운전 — 열차가 스스로 달리고 세워요 (A 키로 끄기)'); } else toast('이미 ATO 운전 중이에요'); break;
       case 'rev-1': run.setReverser(-1); break;
       case 'rev0': run.setReverser(0); break;
       case 'rev1': run.setReverser(1); break;
@@ -348,6 +349,7 @@ async function main() {
   const LABEL = {
     ctl_mc: ['주간제어기 (원핸들)', '아래로 끌면 역행 P, 위로 밀면 제동 B · 끝까지 밀면 비상'], ctl_rev: ['방향제어기', '위로 끌면 전진, 아래로 끌면 후진 · 누르면 중립↔전진'],
     ctl_key: ['운전실 키', '누르면 켜고 끄기'], btn_horn: ['기적'], btn_pbon: ['주차제동 체결'], btn_pboff: ['주차제동 완해', '주공기 500 kPa 이상'],
+    btn_ato1: ['ATO 출발', '누르면 자동 운전(ATO)으로 바뀌어요'], btn_ato2: ['ATO 출발', '누르면 자동 운전(ATO)으로 바뀌어요'], scr_cctv: ['승강장 CCTV', '역에 서 있을 때 승강장 출입문 쪽을 보여 줘요'],
     btn_atcack: ['ATC 확인', '경보음 멈춤'], btn_bcast: ['안내방송'], btn_buzzer: ['차장 부저'], btn_baton: ['배터리 투입'], btn_batoff: ['배터리 차단'],
     btn_panup: ['판토그래프 상승'], btn_pandn: ['판토그래프 하강'], btn_hscbon: ['주차단기 투입', '판토 상승 후'], btn_hscboff: ['주차단기 차단'],
     btn_head: ['전조등'], btn_wiper: ['와이퍼'], btn_brktest: ['제동 시험', '제동 핸들 B7 이상, 주공기 600 kPa 이상'], btn_light: ['객실등'], btn_eb: ['비상제동', '다시 누르면 풀림 (핸들 B7)'],
@@ -603,6 +605,8 @@ async function main() {
   // ------------------------------------------------------------ frame
   const F = { pos: new THREE.Vector3(), tan: new THREE.Vector3(), left: new THREE.Vector3(), up: new THREE.Vector3() };
   const eyeW = new THREE.Vector3(), look = new THREE.Vector3(), tmp = new THREE.Vector3(), M = new THREE.Matrix4();
+  const cctvCam = new THREE.PerspectiveCamera(48, 16 / 9, 0.3, 400), cctvRT = new THREE.WebGLRenderTarget(320, 180, { type: THREE.HalfFloatType });
+  const EDGE_ = 3.66; let cctvTick = 0;
   let wiperT = 0, wiperA = 0, exposure = 1.25, last = performance.now(), ftAcc = 0, ftN = 0, simTime = 0, slow = 0, perfHint = false;
   $('perfLow').onclick = () => { store.set('l4.quality', tier === 'high' ? 'mid' : 'low'); location.reload(); };
   $('perfClose').onclick = () => { $('perf').hidden = true; };
@@ -706,6 +710,20 @@ async function main() {
     const fovT = baseFov() + (view.mode === 'chase' ? 0 : sp * sp * 6);
     if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
     if (blur) { const amt = view.mode === 'chase' ? 0 : clamp((run.v - 6) / 20) * 0.06; blur.uniforms.uAmt.value = amt; blur.enabled = amt > 0.002; }
+    // platform CCTV picture on the cab monitor (stations only, cab view, not on low quality)
+    cctvTick++;
+    const stHere = atStart ? SS.start : SS.end;
+    const showCctv = tier !== 'low' && view.mode === 'cab' && Math.abs(u - (stHere.u0 + stHere.u1) / 2) < 140;
+    if (showCctv && cctvTick % 3 === 0) {
+      const uf = atStart ? D.s0 : uOf(D.route.stopS);
+      path.point(uf + 5 * D.dir, stHere.sgn * (EDGE_ + 1.0), 3.6, cctvCam.position);
+      path.point(uf - 90 * D.dir, stHere.sgn * (EDGE_ - 0.4), 1.2, tmp);
+      cctvCam.up.set(0, 1, 0); cctvCam.lookAt(tmp);
+      const vis = cab.group.visible; cab.group.visible = false;
+      renderer.setRenderTarget(cctvRT); renderer.render(scene, cctvCam); renderer.setRenderTarget(null);
+      cab.group.visible = vis;
+    }
+    cab.setCctv(showCctv ? cctvRT.texture : null, showCctv ? (stHere === SS.start ? D.from : D.to) : null);
     if (composer) composer.render(); else renderer.render(scene, camera);
   }
 

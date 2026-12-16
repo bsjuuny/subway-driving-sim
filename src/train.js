@@ -224,6 +224,56 @@ export function buildCab(kit) {
     const desk = new THREE.Euler(-Math.PI / 2 - 0.1396, 0, Math.PI);
     plate(0.06, 0.15, [['전', 0.2, '#ffffff'], ['중', 0.5, '#9aa4ab'], ['후', 0.8, '#ffc94a']], new THREE.Vector3(-0.2, 1.82 + 0.004, 8.66), desk);
   }
+  // printed labels next to every button, switch and lamp, like the engraved plates on a real desk
+  const SHORT = {
+    btn_horn: '기적', btn_pbon: '주차제동|체결', btn_pboff: '주차제동|완해', btn_ato1: 'ATO|출발', btn_ato2: 'ATO|출발', btn_atcack: 'ATC|확인', btn_bcast: '방송', btn_buzzer: '부저',
+    btn_baton: '배터리|투입', btn_batoff: '배터리|차단', btn_panup: '판토|상승', btn_pandn: '판토|하강', btn_hscbon: '주차단기|투입', btn_hscboff: '주차단기|차단',
+    btn_head: '전조등', btn_wiper: '와이퍼', btn_brktest: '제동|시험', btn_light: '객실등', btn_eb: '비상제동',
+    btn_dopenL: '열림', btn_dcloseL: '닫힘', btn_reopenL: '재개폐', btn_dopenR: '열림', btn_dcloseR: '닫힘', btn_reopenR: '재개폐',
+    lamp_door: '출입문', lamp_psd: 'PSD', lamp_atc: 'ATC', lamp_pb: '주차', lamp_panto: '판토', lamp_hscb: '차단기', lamp_eb: '비상', ctl_key: '운전실 키', ctl_rev: '방향',
+  };
+  const labelTex = (txt) => canvasTex(128, 64, (c, w, h) => {
+    c.clearRect(0, 0, w, h); c.fillStyle = 'rgba(0,0,0,0)';
+    const lines = txt.split('|'); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#e8edf0';
+    c.font = `700 ${lines.length > 1 ? 24 : 28}px ${FONT}`;
+    lines.forEach((l, i) => c.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * 26));
+  }, { clamp: true });
+  const flatOnDesk = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, Math.PI));
+  for (const [name, o] of controls) {
+    const txt = SHORT[name]; if (!txt) continue;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.0375), new THREE.MeshBasicMaterial({ map: labelTex(txt), transparent: true, depthWrite: false, color: 0x8f969c }));
+    const wall = /btn_(dopen|dclose|reopen)/.test(name);
+    if (wall) {
+      const left = name.endsWith('L');
+      m.position.copy(o.userData.pos0).add(new THREE.Vector3(left ? -0.004 : 0.004, 0, -0.07));
+      m.rotation.set(0, left ? -Math.PI / 2 : Math.PI / 2, 0);
+    } else {
+      const q0 = new THREE.Quaternion().setFromEuler(o.userData.rot0);
+      const back = name === 'btn_eb' || name === 'btn_horn' ? 0.075 : name.startsWith('lamp_') ? 0.034 : 0.05;
+      const dy = name === 'ctl_rev' ? -0.011 : name === 'ctl_key' ? -0.006 : name.startsWith('lamp_') ? 0 : name === 'btn_eb' ? -0.011 : -0.003;   // sit just above the panel plates
+      m.position.copy(o.userData.pos0).add(new THREE.Vector3(0, dy, -back).applyQuaternion(q0));
+      m.quaternion.copy(q0).multiply(flatOnDesk);
+    }
+    m.renderOrder = 1; g.add(m);
+  }
+  // platform CCTV monitor by the right pillar: a live picture while standing at a platform
+  const cctvAt = new THREE.Vector3(-1.05, 2.5, 9.14), eyeL = new THREE.Vector3(0.3, 2.38, 8.05);
+  const cctvOff = canvasTex(320, 180, (c, w, h) => { c.fillStyle = '#05080b'; c.fillRect(0, 0, w, h); c.fillStyle = '#4b5a66'; c.font = `600 20px ${FONT}`; c.textAlign = 'center'; c.fillText('승강장 CCTV', w / 2, h / 2 - 8); c.font = `500 15px ${FONT}`; c.fillText('신호 없음', w / 2, h / 2 + 18); });
+  const cctvMat = new THREE.MeshBasicMaterial({ map: cctvOff, toneMapped: true });
+  const cctv = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.2025), cctvMat);
+  cctv.position.copy(cctvAt).addScaledVector(eyeL.clone().sub(cctvAt).normalize(), 0.03); cctv.lookAt(eyeL);
+  cctv.userData.ctl = 'scr_cctv'; pickables.push(cctv); g.add(cctv);
+  const cctvLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.03), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+  cctvLabel.position.copy(cctv.position).addScaledVector(eyeL.clone().sub(cctvAt).normalize(), 0.002); cctvLabel.quaternion.copy(cctv.quaternion); cctvLabel.translateY(0.085); g.add(cctvLabel);
+  let cctvName = null;
+  const setCctv = (tex, name) => {
+    cctvMat.map = tex || cctvOff; cctvMat.needsUpdate = true;
+    if (name !== cctvName) {
+      cctvName = name; if (cctvLabel.material.map) cctvLabel.material.map.dispose();
+      cctvLabel.material.map = name ? canvasTex(512, 42, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, 0, w, h); c.fillStyle = '#e8f0f4'; c.font = `600 24px ${FONT}`; c.textBaseline = 'middle'; c.fillText(`CAM 1  ${name} 승강장`, 10, h / 2); }) : null;
+      cctvLabel.visible = !!name; cctvLabel.material.needsUpdate = true;
+    }
+  };
   // live displays laid on the two screens (normal points up and back toward the driver)
   const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256;
   const dtex = new THREE.CanvasTexture(cv); dtex.colorSpace = THREE.SRGBColorSpace;
@@ -314,5 +364,5 @@ export function buildCab(kit) {
     for (const m of glowing) m.emissiveIntensity = y.bat ? m.userData.base : 0.04;
   };
   const press = (name) => { const o = controls.get(name); if (o) o.userData.press = 1; };
-  return { group: g, uCab, draw, animate, press, pickables, controls, eye: new THREE.Vector3(0.3, 2.38, 8.05) };
+  return { group: g, uCab, draw, animate, press, pickables, controls, setCctv, eye: new THREE.Vector3(0.3, 2.38, 8.05) };
 }
