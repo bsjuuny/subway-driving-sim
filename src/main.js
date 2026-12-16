@@ -135,9 +135,9 @@ async function main() {
   const drops = buildDroplets(cab.group);
   const pax = buildPassengers(scene, path, tier);
   // time of day and weather
-  let ENV = { time: 'dusk', rain: false, P: PRESETS.dusk };
+  let ENV = { time: 'dusk', rain: false, P: PRESETS.dusk, envBase: scene.environmentIntensity };
   const applyEnv = (time, wet) => {
-    const P = sky.set(time, wet); ENV = { time, rain: wet, P };
+    const P = sky.set(time, wet); ENV = { time, rain: wet, P, envBase: scene.environmentIntensity };
     lightAxes();
     cityW.uWin.value = P.win * (wet ? 1.15 : 1); cityW.uWinFar.value = P.win * 0.8;
     const wu = water.water.material.uniforms;
@@ -673,6 +673,10 @@ async function main() {
     if (bloom) { const k = Math.min(1, exposure / 0.52); bloom.threshold = 1.05 / k; bloom.strength = 0.32 * k * k; }
     head.intensity = run.sys.head && run.sys.bat ? lerp(300, ENV.P.head, amb) : 0;
     cab.uCab.value = lerp(0.05, ENV.P.cab * (ENV.rain ? 0.7 : 1), amb);
+    // reflections of the sky only where the sky is visible
+    const open = view.mode === 'chase' ? 1 : amb > 0.7 && amb < 0.74 ? 0.15 : amb;
+    scene.environmentIntensity = ENV.envBase * lerp(0.08, 1, open);
+    kit.repl.reflect(open, view.mode === 'cab');
     // rain, drops on the glass, platform crowds
     const outdoor = view.mode === 'chase' ? 1 : amb > 0.7 && amb < 0.74 ? 0 : amb;
     path.frame(u, F); tmp.copy(F.tan).multiplyScalar(run.v * D.dir);

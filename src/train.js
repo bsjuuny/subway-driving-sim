@@ -51,6 +51,8 @@ function trainMaterials(lead, mid) {
     else if (name === 'body') { r = m.clone(); r.metalness = 0.45; r.roughness = 0.34; r.envMapIntensity = 0.9; }
     if (r) repl.set(name, r);
   }
+  // sky reflections: off where the sky cannot be seen (tunnels, stations), and on the windscreen seen from inside
+  repl.reflect = (open, inCab) => { glass.envMapIntensity = 1.2 * open; wind.envMapIntensity = (inCab ? 0.12 : 1.0) * open; const b = repl.get('body'); if (b) b.envMapIntensity = 0.9 * open; };
   return repl;
 }
 
