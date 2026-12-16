@@ -16,7 +16,7 @@ export function buildPassengers(scene, path, tier) {
   const body = new THREE.InstancedMesh(bodyG, mat(0xffffff, 'paxBody'), MAX);
   const legs = new THREE.InstancedMesh(legG, mat(0x1a1c22, 'paxLegs'), MAX);
   const head = new THREE.InstancedMesh(headG, mat(0xffffff, 'paxHead'), MAX);
-  for (const m of [body, legs, head]) { m.frustumCulled = false; m.count = 0; scene.add(m); }
+  for (const m of [body, legs, head]) { m.frustumCulled = false; m.count = 0; m.userData.noReflect = true; scene.add(m); }
   const C = new THREE.Color();
   let people = [];
   const M = new THREE.Matrix4(), S = new THREE.Matrix4();

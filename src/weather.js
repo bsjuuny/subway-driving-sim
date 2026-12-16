@@ -11,7 +11,7 @@ export function buildRain(scene, tier) {
   const pos = new Float32Array(N * 6);
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const mat = new THREE.LineBasicMaterial({ color: 0xaab4c2, transparent: true, opacity: 0.38, depthWrite: false, fog: true });
-  const lines = new THREE.LineSegments(geo, mat); lines.frustumCulled = false; lines.visible = false; lines.renderOrder = 2;
+  const lines = new THREE.LineSegments(geo, mat); lines.frustumCulled = false; lines.visible = false; lines.renderOrder = 2; lines.userData.noReflect = true;
   scene.add(lines);
   const wrap = (v, c, h) => c + ((((v - c + h) % (2 * h)) + 2 * h) % (2 * h)) - h;
   // amount 0..1, outdoor 0..1 (no rain under the station roofs and in tunnels), vel = train velocity in world space

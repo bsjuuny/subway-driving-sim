@@ -103,6 +103,7 @@ async function main() {
     shadowTexel = 220 / s.shadow.mapSize.x;
     s.shadow.bias = -0.0004; s.shadow.normalBias = 0.6;
   }
+  const outdoorFrom = scene.children.length;   // everything built from here to the riverside is open-air scenery
   const mask = cutMask(path, key.portal - 2, key.cutEnd + 32, 6.4);
   buildTerrain(scene, terrain, A.get('ground.jpg'), T, mask, tier);
   const water = buildWater(scene, T, tier, sunDir, city, terrain);
@@ -111,6 +112,21 @@ async function main() {
   const cityW = buildCity(scene, city, terrain, q.density);
   buildTrees(scene, city, tier);
   const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), makeFleet, tier);
+  const outdoor = scene.children.slice(outdoorFrom).filter((o) => !o.isLight);
+  // the river's mirror pass redraws the scene: refresh it every other frame and leave out small things
+  if (water.water.onBeforeRender && water.water.material.uniforms?.mirrorSampler) {
+    const mirror = water.water.onBeforeRender.bind(water.water);
+    let n = 0, skip = null;
+    water.water.onBeforeRender = (...a) => {
+      if (n++ % 2) return;
+      if (!skip) { skip = []; scene.traverse((o) => { if (o.userData.noReflect) skip.push(o); }); }
+      const was = skip.map((o) => o.visible); skip.forEach((o) => { o.visible = false; });
+      mirror(...a);
+      skip.forEach((o, i) => { o.visible = was[i]; });
+    };
+  }
+  let outdoorShown = true;
+  const showOutdoor = (on) => { if (on === outdoorShown) return; outdoorShown = on; for (const o of outdoor) o.visible = on; };
   await frame(); progress(0.45, '선로와 동작대교 놓는 중');
   const infra = buildInfra(scene, R, T, tier, mods, terrain);
   await frame(); progress(0.6, '이촌역과 동작역 만드는 중');
@@ -605,7 +621,7 @@ async function main() {
   // ------------------------------------------------------------ frame
   const F = { pos: new THREE.Vector3(), tan: new THREE.Vector3(), left: new THREE.Vector3(), up: new THREE.Vector3() };
   const eyeW = new THREE.Vector3(), look = new THREE.Vector3(), tmp = new THREE.Vector3(), M = new THREE.Matrix4();
-  const cctvCam = new THREE.PerspectiveCamera(48, 16 / 9, 0.3, 400), cctvRT = new THREE.WebGLRenderTarget(320, 180, { type: THREE.HalfFloatType });
+  const cctvCam = new THREE.PerspectiveCamera(48, 16 / 9, 0.3, 400), cctvRT = new THREE.WebGLRenderTarget(256, 144, { type: THREE.HalfFloatType });
   const EDGE_ = 3.66; let cctvTick = 0;
   let wiperT = 0, wiperA = 0, exposure = 1.25, last = performance.now(), ftAcc = 0, ftN = 0, simTime = 0, slow = 0, perfHint = false;
   $('perfLow').onclick = () => { store.set('l4.quality', tier === 'high' ? 'mid' : 'low'); location.reload(); };
@@ -672,13 +688,17 @@ async function main() {
     // light levels: camera position decides exposure
     const camU = view.mode === 'chase' ? u - 60 * D.dir : u;
     const amb = ambientOf(camU);
-    const target = Math.min(lerp(1.25, ENV.P.out * (ENV.rain ? 1.15 : 1), amb), lerp(9, 0.82, view.mode === 'chase' ? 0 : stationShade(camU)));
+    const target = Math.min(lerp(1.25, ENV.P.out * (ENV.rain ? 1.15 : 1), amb), lerp(9, 1.0, view.mode === 'chase' ? 0 : stationShade(camU)));
     exposure += (target - exposure) * (1 - Math.exp(-dt / 1.1));
     renderer.toneMappingExposure = exposure;
     // bloom picks pixels before exposure is applied: raise its threshold when the scene is exposed down (daylight)
     if (bloom) { const k = Math.min(1, exposure / 0.52); bloom.threshold = 1.05 / k; bloom.strength = 0.32 * k * k; }
     head.intensity = run.sys.head && run.sys.bat ? lerp(300, ENV.P.head, amb) : 0;
     cab.uCab.value = lerp(0.05, ENV.P.cab * (ENV.rain ? 0.7 : 1), amb);
+    // deep underground nothing of the open air can be seen: skip drawing it and refreshing the sun shadows
+    const under = view.mode !== 'chase' && (camU < key.portal - 90 || camU > key.hillPortal + 90);
+    showOutdoor(!under);
+    if (q.shadows) renderer.shadowMap.autoUpdate = !under;
     // reflections of the sky only where the sky is visible
     const open = view.mode === 'chase' ? 1 : amb > 0.7 && amb < 0.74 ? 0.15 : amb;
     scene.environmentIntensity = ENV.envBase * lerp(0.08, 1, open);
@@ -721,9 +741,9 @@ async function main() {
       path.point(uf + 5 * D.dir, stHere.sgn * (EDGE_ + 1.0), 3.6, cctvCam.position);
       path.point(uf - 90 * D.dir, stHere.sgn * (EDGE_ - 0.4), 1.2, tmp);
       cctvCam.up.set(0, 1, 0); cctvCam.lookAt(tmp);
-      const vis = cab.group.visible; cab.group.visible = false;
+      const vis = cab.group.visible, su = renderer.shadowMap.autoUpdate; cab.group.visible = false; renderer.shadowMap.autoUpdate = false;
       renderer.setRenderTarget(cctvRT); renderer.render(scene, cctvCam); renderer.setRenderTarget(null);
-      cab.group.visible = vis;
+      cab.group.visible = vis; renderer.shadowMap.autoUpdate = su;
     }
     cab.setCctv(showCctv ? cctvRT.texture : null, showCctv ? (stHere === SS.start ? D.from : D.to) : null);
     if (composer) composer.render(); else renderer.render(scene, camera);
@@ -764,7 +784,7 @@ async function main() {
     jump(s, v = 0) { started = true; $('start').hidden = true; run.reset(false); run.setAuto(true); run.skipToRun(); run.s = s; run.v = v; },
     view: setView, look(yaw, pitch, dist) { view.yaw = yaw; view.pitch = pitch; if (dist) view.dist = dist; },
     settle(n = 1) { for (let i = 0; i < n; i++) render(0.5); },
-    render: () => render(0.016), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
+    scene, render: () => render(0.016), info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, progs: renderer.info.programs.length }), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
     cab, camera, pax, ichon, dongjak, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
   };
 }

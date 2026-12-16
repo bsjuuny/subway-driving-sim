@@ -300,7 +300,7 @@ export function makeFleet(G, carsGltf, counts, tier) {
         if (role === 'body') { mat = mat.clone(); mat.metalness = 0.45; mat.roughness = 0.32; mat.envMapIntensity = 1.0; }
         const geo = m.geometry.clone(); geo.applyMatrix4(m.matrixWorld);
         const im = new THREE.InstancedMesh(geo, mat, n);
-        im.frustumCulled = false; im.castShadow = role !== 'lights' && tier !== 'low'; im.receiveShadow = role === 'body';
+        im.frustumCulled = false; im.castShadow = role !== 'lights' && tier !== 'low'; im.receiveShadow = role === 'body'; im.userData.noReflect = role !== 'body';
         G.add(im); parts.push({ im, role });
       });
     }

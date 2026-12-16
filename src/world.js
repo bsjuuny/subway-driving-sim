@@ -86,7 +86,7 @@ export function cutMask(path, u0, u1, half) {
 }
 
 export function buildTerrain(scene, terrain, groundTex, T, mask, tier) {
-  const step = tier === 'low' ? 20 : tier === 'mid' ? 12 : 8;
+  const step = tier === 'low' ? 20 : tier === 'mid' ? 16 : 10;
   const { X0, Z0, X1, Z1 } = terrain;
   const nx = Math.ceil((X1 - X0) / step), nz = Math.ceil((Z1 - Z0) / step);
   const g = new THREE.PlaneGeometry(X1 - X0, Z1 - Z0, nx, nz); g.rotateX(-Math.PI / 2);
@@ -144,7 +144,7 @@ export function buildWater(scene, T, tier, sunDir, city, terrain) {
   const geo = new THREE.ShapeGeometry(shapes, 2);
   let water, update;
   if (tier !== 'low') {
-    water = new Water(geo, { textureWidth: tier === 'high' ? 1024 : 512, textureHeight: tier === 'high' ? 1024 : 512, waterNormals: T.waterNormals, sunDirection: sunDir.clone(),
+    water = new Water(geo, { textureWidth: tier === 'high' ? 768 : 384, textureHeight: tier === 'high' ? 768 : 384, waterNormals: T.waterNormals, sunDirection: sunDir.clone(),
       sunColor: 0xffb27a, waterColor: 0x15232c, distortionScale: 1.6, fog: true, alpha: 1 });
     water.material.uniforms.size.value = 3.0;
     update = (t) => { water.material.uniforms.time.value = t * 0.35; };
@@ -315,7 +315,7 @@ export function buildTrees(scene, city, tier) {
     c.setHSL(0.24 + r() * 0.08, 0.32 + r() * 0.15, 0.18 + r() * 0.1); cm.setColorAt(i, c);
     m.compose(new THREE.Vector3(x, y - 0.3, z), q, new THREE.Vector3(1, h * 0.4, 1)); tm.setMatrixAt(i, m);
   }
-  for (const im of [cm, tm]) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = tier !== 'low'; im.receiveShadow = true; scene.add(im); }
+  for (const im of [cm, tm]) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = tier === 'high'; im.receiveShadow = true; im.userData.noReflect = true; scene.add(im); }
 }
 
 // Distant mountain silhouettes (Gwanaksan to the south, Namsan/Bugaksan north).

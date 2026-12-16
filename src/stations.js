@@ -85,7 +85,7 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
 
   // a few real lights for glossy floor highlights
   const lights = [];
-  const n = tier === 'high' ? 4 : tier === 'mid' ? 2 : 0;
+  const n = 0;   // the baked lighting carries the stations; extra lights only made hot spots on one platform
   for (let i = 0; i < n; i++) {
     const u = u0 + (u1 - u0) * ((i + 0.5) / n);
     const l = new THREE.PointLight(0xfff3e0, 0, 34, 2);
