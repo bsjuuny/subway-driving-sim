@@ -619,7 +619,9 @@ async function main() {
     if (u > key.dongjak.u0 + 6 && u < key.dongjak.u1 - 6) return 0.72;
     return 1;
   };
-  for (const l of stationLights) l.intensity = 35;
+  for (const l of stationLights) l.intensity = 24;
+  // inside the stations the eye is not adapted to tunnel darkness: expose lower there
+  const stationShade = (cu) => { let k = 0; for (const st of [ichon, dongjak]) k = Math.max(k, Math.min(1, (cu - st.u0 + 40) / 40, (st.u1 + 40 - cu) / 40)); return clamp(k); };
 
   function render(dt) {
     simTime += dt;
@@ -670,7 +672,7 @@ async function main() {
     // light levels: camera position decides exposure
     const camU = view.mode === 'chase' ? u - 60 * D.dir : u;
     const amb = ambientOf(camU);
-    const target = lerp(1.25, ENV.P.out * (ENV.rain ? 1.15 : 1), amb);
+    const target = Math.min(lerp(1.25, ENV.P.out * (ENV.rain ? 1.15 : 1), amb), lerp(9, 0.82, view.mode === 'chase' ? 0 : stationShade(camU)));
     exposure += (target - exposure) * (1 - Math.exp(-dt / 1.1));
     renderer.toneMappingExposure = exposure;
     // bloom picks pixels before exposure is applied: raise its threshold when the scene is exposed down (daylight)
@@ -687,7 +689,7 @@ async function main() {
     rain.update(dt, camera.position, tmp, ENV.rain ? 1 : 0, ENV.rain ? 1 : 0, ENV.time === 'night');
     drops.update(dt, ENV.rain ? 1 : 0, outdoor, wiperA, lerp(0.25, ENV.time === 'night' ? 0.35 : 1, amb));
     sound.rain(ENV.rain && started ? outdoor : 0);
-    pax.update(dt, (st, car) => ((st.role === 'start') === atStart ? Math.min(run.door.R[car], run.psd.pos[car]) : 0), (st) => Math.abs(camU - (st.u0 + st.u1) / 2) < 450);
+    pax.update(dt, (st, car) => ((st.role === 'start') === atStart ? Math.min(run.door.R[car], run.psd.pos[car]) : 0), (st) => Math.abs(camU - (st.u0 + st.u1) / 2) < 450, started);
     indoorUniforms.uAmbient.value = 1;
     if (q.shadows) {
       // follow the camera, snapped to whole shadow-map texels so shadow edges do not crawl
@@ -763,7 +765,7 @@ async function main() {
     view: setView, look(yaw, pitch, dist) { view.yaw = yaw; view.pitch = pitch; if (dist) view.dist = dist; },
     settle(n = 1) { for (let i = 0; i < n; i++) render(0.5); },
     render: () => render(0.016), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
-    cab, camera, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
+    cab, camera, pax, ichon, dongjak, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
   };
 }
 

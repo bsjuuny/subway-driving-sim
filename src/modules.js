@@ -124,7 +124,7 @@ export function bakedMaterial(src, lm, intensity, detail, key) {
   const name = src.name || '';
   const m = new THREE.MeshStandardMaterial({
     color: src.color.clone(), roughness: src.roughness, metalness: src.metalness,
-    emissive: src.emissive.clone(), emissiveIntensity: Math.min(2.5, src.emissiveIntensity),
+    emissive: src.emissive.clone(), emissiveIntensity: Math.min(1.6, src.emissiveIntensity),   // light fittings: bright, without flooding the bloom
     lightMap: lm, lightMapIntensity: intensity, envMapIntensity: 0.0,
   });
   m.name = name;

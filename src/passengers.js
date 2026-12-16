@@ -8,7 +8,7 @@ const CLOTHES = [0x1d2433, 0x2a2a2e, 0x4a4d55, 0x6b6257, 0xb9ad98, 0xd8d6d0, 0x3
 const HAIR = [0x16110d, 0x221a14, 0x2e241b, 0x3a3a3a, 0x5b4632];
 
 export function buildPassengers(scene, path, tier) {
-  const MAX = tier === 'low' ? 140 : 300;
+  const MAX = tier === 'low' ? 220 : 380;
   const bodyG = new THREE.CapsuleGeometry(0.21, 0.78, 4, 8); bodyG.translate(0, 0.6, 0);
   const legG = new THREE.CylinderGeometry(0.15, 0.12, 0.62, 6); legG.translate(0, -0.1, 0);
   const headG = new THREE.SphereGeometry(0.12, 10, 8); headG.translate(0, 1.32, 0);
@@ -30,16 +30,16 @@ export function buildPassengers(scene, path, tier) {
       const s = st.sgn;
       if (st.role !== 'other') {
         for (const d of st.doors) {
-          const n = Math.floor(r() * r() * 4.2);          // 0..3, mostly few
+          const n = 1 + Math.floor(r() * 3.2);            // 1..3 waiting at every door
           for (let k = 0; k < n; k++) {
             const side = k % 2 ? 1 : -1;
-            add({ st, car: d.car, du: d.u, u: d.u + side * (0.75 + r() * 0.25), lat: s * (EDGE + 0.75 + Math.floor(k / 2) * 0.6 + r() * 0.1), mode: 'wait', board: true, delay: (st.role === 'end' ? 2.4 : 0) + k * 0.7 + r() * 0.6 });
+            add({ st, car: d.car, du: d.u, u: d.u + side * (0.75 + r() * 0.25), lat: s * (EDGE + 0.75 + Math.floor(k / 2) * 0.6 + r() * 0.1), mode: 'wait', board: true, delay: (st.role === 'end' ? 2.4 : 0.3) + k * 0.55 + r() * 0.5 });
           }
           if (st.role === 'end') { const m = Math.floor(r() * 3.2); for (let k = 0; k < m; k++) add({ st, car: d.car, du: d.u, u: d.u + (r() - 0.5) * 0.6, lat: s * (TRACK + 0.9), mode: 'inside', alight: true, delay: 0.3 + k * 0.8 + r() * 0.4, exit: r() < 0.5 ? -1 : 1 }); }
         }
       }
       // people farther back on the platform
-      const far = st.role === 'other' ? 26 : 18;
+      const far = st.role === 'other' ? 30 : 40;
       for (let k = 0; k < far; k++) add({ st, u: st.u0 + 8 + r() * (st.u1 - st.u0 - 16), lat: s * (EDGE + 2.4 + r() * (WALL - EDGE - 4)), mode: r() < 0.35 ? 'stroll' : 'idle', dir: r() < 0.5 ? -1 : 1 });
     }
     people.forEach((p, i) => { C.setHex(CLOTHES[Math.floor(r() * CLOTHES.length)]); body.setColorAt(i, C); C.setHex(HAIR[Math.floor(r() * HAIR.length)]); head.setColorAt(i, C); });
@@ -48,12 +48,13 @@ export function buildPassengers(scene, path, tier) {
   };
 
   // openAt(st, car) -> 0..1 how far the train door and screen door of that car are open at that station
-  const update = (dt, openAt, near) => {
+  const update = (dt, openAt, near, live = true) => {
     let i = 0;
     for (const p of people) {
       const s = p.st.sgn;
-      const open = p.st.role === 'other' ? 0 : openAt(p.st, p.car ?? 0);
+      const open = p.st.role === 'other' || !live ? 0 : openAt(p.st, p.car ?? 0);
       let walking = false;
+      if (!live) dt = 0;   // frozen until the run starts (the start screen leaves the doors open)
       if (p.mode === 'wait' && p.board && open > 0.85) { p.delay -= dt; if (p.delay <= 0) p.mode = 'toDoor'; }
       else if (p.mode === 'inside' && open > 0.85) { p.delay -= dt; if (p.delay <= 0) p.mode = 'out'; }
       if (p.mode === 'toDoor') {
@@ -86,5 +87,5 @@ export function buildPassengers(scene, path, tier) {
     }
     for (const m of [body, legs, head]) m.instanceMatrix.needsUpdate = true;
   };
-  return { setup, update };
+  return { setup, update, get people() { return people; }, body };
 }
