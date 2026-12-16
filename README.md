@@ -69,5 +69,6 @@ npm test           # 자동 운전·정차 보조·기동 절차·출입문 끼�
 ## 데이터와 라이선스
 
 - 지도 데이터 © [OpenStreetMap 기여자](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/). `assets/city.json`, `assets/terrain.png`, `assets/ground.jpg`는 OpenStreetMap 데이터에서 만든 데이터베이스로 ODbL을 따릅니다.
+- 사진 텍스처 `assets/ph_*.jpg`(콘크리트, 자갈, 아스팔트, 보도블록, 잔디, 벽돌, 미장)는 [Poly Haven](https://polyhaven.com)의 CC0 에셋을 웹용으로 줄인 것이에요 (concrete_layers_02, gray_rocks, asphalt_02, concrete_pavement, leafy_grass, red_brick_03, white_plaster_02).
 - 사용 라이브러리: [three.js](https://threejs.org) (MIT), [n8ao](https://github.com/N8python/n8ao) (ISC), [esbuild](https://esbuild.github.io) (MIT)
 - 이 저장소의 코드와 모델에는 아직 오픈소스 라이선스를 붙이지 않았어요. 별도 표기가 없는 부분의 권리는 저작자에게 있어요.

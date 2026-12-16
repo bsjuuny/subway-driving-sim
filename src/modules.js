@@ -6,7 +6,9 @@ import { newFrame } from './util.js';
 export async function loadAssets(base, onProgress) {
   const cfg = window.__ASSETS || { model: 'gltf.json', v: '', sizes: {} };
   const m = cfg.model;
-  const files = [`train.${m}`, `cars.${m}`, `mod_tunnel.${m}`, `mod_ichon.${m}`, `mod_dongjak.${m}`, 'lm_tunnel.jpg', 'lm_ichon.jpg', 'lm_dongjak.jpg', 'lm_tunnel.json', 'lm_ichon.json', 'lm_dongjak.json', 'city.json', 'terrain.png', 'ground.jpg'];
+  const files = [`train.${m}`, `cars.${m}`, `mod_tunnel.${m}`, `mod_ichon.${m}`, `mod_dongjak.${m}`, 'lm_tunnel.jpg', 'lm_ichon.jpg', 'lm_dongjak.jpg', 'lm_tunnel.json', 'lm_ichon.json', 'lm_dongjak.json', 'city.json', 'terrain.png', 'ground.jpg',
+    // Poly Haven CC0 photo textures (polyhaven.com)
+    'ph_concrete.jpg', 'ph_concrete_n.jpg', 'ph_ballast.jpg', 'ph_ballast_n.jpg', 'ph_asphalt.jpg', 'ph_asphalt_n.jpg', 'ph_paving.jpg', 'ph_paving_n.jpg', 'ph_grass_detail.jpg', 'ph_brick.jpg', 'ph_plaster.jpg'];
   const size = (f) => cfg.sizes[f] || 200000;
   const total = files.reduce((a, f) => a + size(f), 0);
   const got = new Map();

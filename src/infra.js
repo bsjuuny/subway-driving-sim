@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { sweep, boxStrips, instancesAlong, indoor, indoorFlat, Polyline, rng } from './util.js';
+import { sweep, boxStrips, instancesAlong, indoor, indoorFlat, Polyline, rng, canvasTex } from './util.js';
 import { bendModule } from './modules.js';
 import { bridgeRoads } from './route.js';
 
@@ -33,17 +33,19 @@ export function buildInfra(scene, R, T, tier, mods, terrain) {
   const groundUnder = (u) => { const p = path.point(u); return terrain.at(p.x, p.z); };
   const G = new THREE.Group(); scene.add(G);
   const tex = (t, rx, ry) => { const c = t.clone(); c.repeat.set(rx, ry); c.needsUpdate = true; return c; };
+  // photo texture + its normal map at the same scale (repeat is per metre of UV)
+  const photo = (t, n, rx, ry, k = 1) => ({ map: tex(t, rx, ry), normalMap: tex(n, rx, ry), normalScale: new THREE.Vector2(k, k) });
 
   // ---- materials
   const mRail = new THREE.MeshStandardMaterial({ color: 0x8e8983, metalness: 0.9, roughness: 0.3 });
   const mSleeper = new THREE.MeshStandardMaterial({ color: 0x8f8b84, roughness: 0.9 });
-  const mBallast = new THREE.MeshStandardMaterial({ map: tex(T.gravel, 0.6, 1), roughness: 1 });
-  const mConc = new THREE.MeshStandardMaterial({ map: tex(T.concrete, 0.12, 0.12), color: 0xc6c1b8, roughness: 0.9 });
-  const mDeck = new THREE.MeshStandardMaterial({ map: tex(T.concrete, 0.08, 0.3), color: 0xb5b1aa, roughness: 0.88 });
+  const mBallast = new THREE.MeshStandardMaterial({ ...photo(T.gravel, T.gravelN, 0.8, 1.33, 1.2), color: 0xd8d6d2, roughness: 0.95 });
+  const mConc = new THREE.MeshStandardMaterial({ ...photo(T.concrete, T.concreteN, 0.4, 0.4, 0.8), color: 0xe4e0d8, roughness: 0.9 });
+  const mDeck = new THREE.MeshStandardMaterial({ ...photo(T.concrete, T.concreteN, 0.4, 0.4, 0.8), color: 0xd2cec6, roughness: 0.88 });
   const mSteel = new THREE.MeshStandardMaterial({ color: 0x2c69a8, roughness: 0.42, metalness: 0.35 });
   const mGirder = new THREE.MeshStandardMaterial({ color: 0x2a5480, roughness: 0.55, metalness: 0.35 });
   const mWhite = new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.5, metalness: 0.2 });
-  const mWalk = new THREE.MeshStandardMaterial({ map: tex(T.granite, 0.25, 0.5), color: 0x9b8f84, roughness: 0.85 });
+  const mWalk = new THREE.MeshStandardMaterial({ ...photo(T.paving, T.pavingN, 0.55, 0.55, 0.8), color: 0xd6d0c8, roughness: 0.85 });
   const mDark = new THREE.MeshStandardMaterial({ color: 0x2a2b2d, roughness: 0.6, metalness: 0.5 });
   const lampColor = new THREE.Color(1.0, 0.86, 0.66).multiplyScalar(7);
   const mLamp = new THREE.MeshBasicMaterial({ color: lampColor });
@@ -124,7 +126,8 @@ export function buildInfra(scene, R, T, tier, mods, terrain) {
     const surf = sweep(rp, 0, rp.length, 2, [[[7.15, 0], [-7.15, 0]]], { uScale: 1 / 12, vScale: 1 });
     const uv = surf.attributes.uv; for (let i = 0; i < uv.count; i++) { const across = uv.getY(i) / 14.3, along = uv.getX(i); uv.setXY(i, side > 0 ? 1 - across : across, along); }
     const roadTex = T.road.clone(); roadTex.needsUpdate = true;
-    const road = add(surf, new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    const roadN = T.asphaltN.clone(); roadN.repeat.set(14.3 / 3, 12 / 3); roadN.needsUpdate = true;
+    const road = add(surf, new THREE.MeshStandardMaterial({ map: roadTex, normalMap: roadN, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
     road.castShadow = false;
     const outer = side < 0 ? -1 : 1;
     // elevated ranges of this road (deck, girders, railings, lamps)
@@ -200,7 +203,8 @@ export function buildInfra(scene, R, T, tier, mods, terrain) {
   for (let u = key.cutEnd; u < key.dongjak.u0 - 2; u += 2.0) for (const lat of [-5.68, 5.68]) rails.add(path.point(u, lat, 0.9), path.point(u, lat, 1.55), 0.06, 0.06);
   for (let u = key.cutEnd; u < key.dongjak.u0 - 12; u += 10) for (const lat of [-5.68, 5.68]) rails.add(path.point(u, lat, 1.55), path.point(u + 10, lat, 1.55), 0.07, 0.07);
   G.add(shadows(rails.mesh(mGirder)));
-  buildCafes(G, path, key, roads, terrain, { mWhite, mDeck, mConc, mDark, shadows });
+  const nightLit = [];
+  buildCafes(G, path, key, roads, terrain, { mWhite, mDeck, mConc, mDark, shadows }, nightLit);
 
   // ---- overhead line: portal masts outdoors, wires everywhere
   const masts = new Beams();
@@ -241,14 +245,26 @@ export function buildInfra(scene, R, T, tier, mods, terrain) {
 
   // ---- road traffic on the bridge
   const traffic = buildTraffic(G, roads, tier, mods.cars);
-  return { group: G, roads, update: traffic.update };
+  return { group: G, roads, update: traffic.update, nightLit };
 }
 
 // Twin view cafes on the south end of the bridge: Noeul (west, downstream) and Gureum (east, upstream).
-function buildCafes(G, path, key, roads, terrain, M) {
+function buildCafes(G, path, key, roads, terrain, M, nightLit) {
   const u = key.bridge1 - 150;
-  const glow = new THREE.MeshStandardMaterial({ color: 0x302a22, roughness: 0.1, metalness: 0.3, emissive: new THREE.Color(1.0, 0.78, 0.5), emissiveIntensity: 1.2 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.05, metalness: 0.6, emissive: new THREE.Color(1.0, 0.8, 0.55), emissiveIntensity: 0.35 });
+  // curtain-wall glazing: white mullions on dark glass; the warm interior light only shows from dusk on
+  const glaze = (cols, lit) => {
+    const draw = (emi) => (g, w, h) => {
+      g.fillStyle = emi ? '#000' : '#4a5660'; g.fillRect(0, 0, w, h);
+      if (emi) { g.fillStyle = '#ffd9a8'; g.fillRect(0, h * 0.12, w, h * 0.8); g.fillStyle = 'rgba(0,0,0,0.55)'; for (let i = 0; i < cols; i++) if ((i * 7) % 5 === 0) g.fillRect(i * w / cols, h * 0.5, w / cols, h * 0.42); }
+      g.fillStyle = emi ? '#000' : '#e9e9e6';
+      for (let i = 0; i <= cols; i++) g.fillRect(i * w / cols - 2, 0, 4, h);
+      g.fillRect(0, 0, w, h * 0.06); g.fillRect(0, h * 0.94, w, h * 0.06);
+    };
+    return new THREE.MeshStandardMaterial({ map: canvasTex(512, 128, draw(false)), emissiveMap: canvasTex(512, 128, draw(true)), color: 0xffffff,
+      roughness: 0.12, metalness: 0.35, emissive: new THREE.Color(1.0, 0.82, 0.6), emissiveIntensity: lit });
+  };
+  const glow = glaze(16, 1.0), glass = glaze(13, 0.4);
+  glow.userData.lit = 1.0; glass.userData.lit = 0.4; nightLit.push(glow, glass);
   for (const { side, poly } of roads) {
     // nearest point on the road deck polyline to the chosen spot
     const target = path.point(u); let best = 0, bd = 1e9;

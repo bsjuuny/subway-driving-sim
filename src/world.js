@@ -12,7 +12,7 @@ export function sunVector(elevDeg) {
 // Time of day and weather. Each preset sets the sky model, the sun (or moon) light,
 // ambient, fog and how strongly city windows glow; exposure targets live with the camera code.
 export const PRESETS = {
-  dusk: { sky: { sun: 2.6, turbidity: 3.2, rayleigh: 2.2, mie: 0.0045, g: 0.82 }, light: { elev: 7, color: 0xffa765, i: 5.5 }, hemi: [0x9aa8cc, 0x3b3431, 1.7], fog: [0x6f6a7c, 0.00019], env: 0.55, win: 1.5, out: 0.52, cab: 0.26, head: 50, label: '해 질 녘' },
+  dusk: { sky: { sun: 2.6, turbidity: 2.8, rayleigh: 2.2, mie: 0.0022, g: 0.7 }, light: { elev: 7, color: 0xffa765, i: 2.3 }, hemi: [0x9aa8cc, 0x3b3431, 1.7], fog: [0x6f6a7c, 0.00019], env: 0.55, win: 1.5, out: 0.46, cab: 0.26, head: 50, label: '해 질 녘' },
   day: { sky: { sun: 40, turbidity: 2.4, rayleigh: 1.1, mie: 0.004, g: 0.8 }, light: { elev: 40, color: 0xfff1de, i: 3.0 }, hemi: [0xbcd4f2, 0x5a5146, 1.1], fog: [0xa9b9c9, 0.00014], env: 0.7, win: 0.05, out: 0.2, cab: 0.22, head: 0, label: '낮' },
   night: { sky: { sun: -9, turbidity: 2, rayleigh: 0.5, mie: 0.003, g: 0.8 }, light: { elev: 34, color: 0x8ea2d8, i: 0.32 }, hemi: [0x2a3550, 0x0d0b0b, 0.55], fog: [0x0c0f17, 0.0002], env: 0.22, win: 2.6, out: 1.05, cab: 0.12, head: 130, label: '밤' },
 };
@@ -39,7 +39,7 @@ export function buildSky(scene, renderer) {
       if (u.cloudCoverage) { u.cloudCoverage.value = rain ? RAIN.clouds[0] : 0.38; u.cloudDensity.value = rain ? RAIN.clouds[1] : 0.42; u.cloudElevation.value = 0.55; u.cloudScale.value = 0.00025; }
       u.sunPosition.value.copy(sunVector(P.sky.sun));
     }
-    sky.material.uniforms.showSunDisc.value = rain || name === 'night' ? 0 : 1;
+    sky.material.uniforms.showSunDisc.value = rain || name === 'night' ? 0 : name === 'dusk' ? 0.12 : 0.5;   // dimmer disc: the full one blooms over half the screen when the low sun is in view
     const pm = new THREE.PMREMGenerator(renderer);
     const next = pm.fromScene(envScene, 0.02, 0.1, 200).texture; pm.dispose();
     if (envTex) envTex.dispose(); envTex = next;
@@ -103,9 +103,9 @@ export function buildTerrain(scene, terrain, groundTex, T, mask, tier) {
   // fine detail noise on top of the map colours
   mat.onBeforeCompile = ((prev) => (sh) => {
     prev(sh);
-    sh.uniforms.uDetail = { value: T.detail };
+    sh.uniforms.uDetail = { value: T.grassDetail || T.detail };
     sh.fragmentShader = sh.fragmentShader.replace('uniform vec4 uMaskB;', 'uniform vec4 uMaskB;\nuniform sampler2D uDetail;')
-      .replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= 0.55 + 0.5 * texture2D(uDetail, vWXZ / 9.0).rgb;');
+      .replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb *= 0.55 + 0.5 * texture2D(uDetail, vWXZ / 3.5).rgb;');
   })(mat.onBeforeCompile);
   mat.customProgramCacheKey = () => 'terrainOSM';
   const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; scene.add(mesh);
@@ -162,31 +162,79 @@ export function buildWater(scene, T, tier, sunDir, city, terrain) {
 }
 
 // OpenStreetMap buildings: extruded footprints with procedural lit windows.
-export function buildCity(scene, city, terrain, density) {
+export function buildCity(scene, city, terrain, density, T = {}) {
   const r = rng(2024);
-  const pos = [], nor = [], fac = [], seed = [], hs = [], lens = [], idx = [];
+  const pos = [], nor = [], fac = [], seed = [], hs = [], lens = [], idx = [], apt = [], loc = [];
   const tops = [];
   const roofPos = [], roofIdx = [];
   const tints = [[0.80, 0.78, 0.73], [0.74, 0.73, 0.70], [0.84, 0.82, 0.78], [0.66, 0.68, 0.70], [0.73, 0.66, 0.57], [0.78, 0.76, 0.68], [0.70, 0.62, 0.55], [0.62, 0.66, 0.70]];
+  // apartment complexes: pale body colours (the accent colour comes from the shader per complex)
+  const aptTints = [[0.93, 0.92, 0.88], [0.90, 0.88, 0.83], [0.95, 0.94, 0.92], [0.88, 0.87, 0.85], [0.92, 0.89, 0.84]];
   const col = [], rcol = [];
+  const slabs = [], fins = [];   // [cx, y, cz, angle, length, depth, height, tint]
   let n = 0;
+  // minimum-area rectangle of a footprint: [cx, cz, angle, L (long), D (short), fill ratio]
+  const rectOf = (ring) => {
+    let A = 0; for (let i = 0; i < ring.length; i++) { const [x0, z0] = ring[i], [x1, z1] = ring[(i + 1) % ring.length]; A += x0 * z1 - x1 * z0; }
+    A = Math.abs(A) / 2; let best = null;
+    for (let i = 0; i < ring.length; i++) {
+      const [x0, z0] = ring[i], [x1, z1] = ring[(i + 1) % ring.length];
+      const a = Math.atan2(z1 - z0, x1 - x0), ca = Math.cos(a), sa = Math.sin(a);
+      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+      for (const [x, z] of ring) { const u = x * ca + z * sa, v = -x * sa + z * ca; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+      const area = (u1 - u0) * (v1 - v0);
+      if (!best || area < best.area) best = { area, a, ca, sa, u: (u0 + u1) / 2, v: (v0 + v1) / 2, lu: u1 - u0, lv: v1 - v0 };
+    }
+    let { a, u, v, lu, lv } = best; const cx = u * best.ca - v * best.sa, cz = u * best.sa + v * best.ca;
+    if (lv > lu) { a += Math.PI / 2; [lu, lv] = [lv, lu]; }
+    return [cx, cz, a, lu, lv, A / best.area];
+  };
   for (const b of city.buildings) {
     const h = b[0], base = b[1] - 0.5;
     if (density < 1 && h < 10 && r() > density) continue;
-    const ring = []; for (let i = 2; i < b.length; i += 2) ring.push([b[i], b[i + 1]]);
-    const tint = tints[n % tints.length]; const s = n++ * 1.37;
+    let ring = []; for (let i = 2; i < b.length; i += 2) ring.push([b[i], b[i + 1]]);
+    let tint = tints[n % tints.length]; const s = n++ * 1.37;
+    // slab-type apartment block (판상형): tall, rectangular, long and thin
+    let isApt = false, R = null, cplx = 0;
+    if (h >= 20 && ring.length <= 12) {
+      R = rectOf(ring);
+      if (R[5] > 0.8 && R[3] / Math.max(R[4], 1) > 2.2 && R[4] > 8 && R[4] < 24) isApt = true;
+    }
+    if (isApt) {
+      const [cx, cz, a, L, D] = R; const ca = Math.cos(a), sa = Math.sin(a);
+      const c = (u, v) => [cx + u * ca - v * sa, cz + u * sa + v * ca];
+      ring = [c(-L / 2, -D / 2), c(L / 2, -D / 2), c(L / 2, D / 2), c(-L / 2, D / 2)];
+      // keep the winding the extrusion expects (outward normals): flip if the first wall faces the centre
+      { const [x0, z0] = ring[0], [x1, z1] = ring[1]; const len = Math.hypot(x1 - x0, z1 - z0); const nx = (z1 - z0) / len, nz = -(x1 - x0) / len;
+        if (nx * ((x0 + x1) / 2 - cx) + nz * ((z0 + z1) / 2 - cz) < 0) ring.reverse(); }
+      cplx = Math.abs(Math.sin(Math.floor(cx / 220) * 12.9898 + Math.floor(cz / 220) * 78.233) * 43758.5453) % 1;
+      tint = aptTints[Math.floor(cplx * aptTints.length)];
+    }
     let along = 0, maxLen = 0;
     for (let i = 0; i < ring.length; i++) { const [a0, b0] = ring[i], [a1, b1] = ring[(i + 1) % ring.length]; maxLen = Math.max(maxLen, Math.hypot(a1 - a0, b1 - b0)); }
+    // balcony side: the long wall facing most to the south (+z)
+    let southI = -1, southZ = -2;
+    if (isApt) for (let i = 0; i < 4; i++) { const [x0, z0] = ring[i], [x1, z1] = ring[(i + 1) % 4]; const len = Math.hypot(x1 - x0, z1 - z0); if (len < maxLen * 0.8) continue; const nz = -(x1 - x0) / len; if (nz > southZ) { southZ = nz; southI = i; } }
     for (let i = 0; i < ring.length; i++) {
       const [x0, z0] = ring[i], [x1, z1] = ring[(i + 1) % ring.length];
       const len = Math.hypot(x1 - x0, z1 - z0); if (len < 0.01) continue;
       const nx = (z1 - z0) / len, nz = -(x1 - x0) / len;   // outward for clockwise rings (x east, z south)
       const v = pos.length / 3;
+      const end = isApt && len < maxLen * 0.8 ? 1 : 0, south = isApt && i === southI ? 1 : 0;
       pos.push(x0, base, z0, x1, base, z1, x1, base + h + 0.5, z1, x0, base + h + 0.5, z0);
-      for (let k = 0; k < 4; k++) { nor.push(nx, 0, nz); seed.push(s); hs.push(h); lens.push(maxLen > 30 && len < 16 && len < maxLen * 0.4 ? 1 : 0); col.push(...tint); }
+      for (let k = 0; k < 4; k++) { nor.push(nx, 0, nz); seed.push(s); hs.push(h); lens.push(maxLen > 30 && len < 16 && len < maxLen * 0.4 ? 1 : 0); col.push(...tint); apt.push(isApt ? 1 : 0, end, south, cplx); }
+      loc.push(0, len, len, len, len, len, 0, len);
       fac.push(along, -0.5, along + len, -0.5, along + len, h, along, h);
       idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
       along += len;
+      // balcony floor slabs and unit dividers sticking out of the balcony side
+      if (south) {
+        const ang = Math.atan2(z1 - z0, x1 - x0), mx = (x0 + x1) / 2 + nx * 0.45, mz = (z0 + z1) / 2 + nz * 0.45;
+        const floors = Math.floor((h - 1.0) / 2.8);
+        for (let k = 1; k <= floors; k++) slabs.push([mx, base + 0.5 + 2.8 * k - 0.11, mz, ang, len, 0.9, 0.22, tint]);
+        const bays = Math.max(1, Math.round(len / 10)), bw = len / bays;
+        for (let j = 1; j < bays; j++) { const t = j * bw / len; fins.push([x0 + (x1 - x0) * t + nx * 0.45, base + 0.5 + 2.8, z0 + (z1 - z0) * t + nz * 0.45, ang, 0.3, 0.9, h - 2.8 - 0.6, tint]); }
+      }
     }
     if (h > 24) { let cx = 0, cz = 0; for (const [x, z] of ring) { cx += x; cz += z; } tops.push([cx / ring.length, base + h + 0.5, cz / ring.length, s]); }
     const contour = ring.map(([x, z]) => new THREE.Vector2(x, z));
@@ -198,21 +246,47 @@ export function buildCity(scene, city, terrain, density) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('aFac', new THREE.Float32BufferAttribute(fac, 2)); g.setAttribute('aSeed', new THREE.Float32BufferAttribute(seed, 1)); g.setAttribute('aH', new THREE.Float32BufferAttribute(hs, 1)); g.setAttribute('aLen', new THREE.Float32BufferAttribute(lens, 1));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeBoundingSphere();
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('aApt', new THREE.Float32BufferAttribute(apt, 4)); g.setAttribute('aLoc', new THREE.Float32BufferAttribute(loc, 2));
+  g.setIndex(idx); g.computeBoundingSphere();
   const uWin = { value: 1.5 };
+  // glyph strip for the big block numbers painted on apartment end walls (101동 ...)
+  const digits = (() => {
+    const c = document.createElement('canvas'); c.width = 1408; c.height = 160; const g2 = c.getContext('2d');
+    g2.clearRect(0, 0, c.width, c.height); g2.fillStyle = '#fff'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+    '0123456789동'.split('').forEach((ch, i) => { g2.font = `800 ${ch === '동' ? 104 : 140}px "Noto Sans KR","Noto Sans CJK KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif`; g2.fillText(ch, i * 128 + 64, 84); });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; t.generateMipmaps = true; return t;
+  })();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02, side: THREE.DoubleSide });
+  const facadeTex = !!(T.plaster && T.brick);
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uWin = uWin;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aFac;\nattribute float aSeed;\nattribute float aH;\nattribute float aLen;\nvarying vec2 vFac;\nvarying float vSeed;\nvarying float vSeedH;\nvarying float vLen;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvFac = aFac; vSeed = aSeed; vSeedH = aH; vLen = aLen;');
+    if (facadeTex) { sh.uniforms.uPlaster = { value: T.plaster }; sh.uniforms.uBrick = { value: T.brick }; }
+    sh.uniforms.uDigits = { value: digits };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aFac;\nattribute float aSeed;\nattribute float aH;\nattribute float aLen;\nattribute vec4 aApt;\nattribute vec2 aLoc;\nvarying vec2 vFac;\nvarying float vSeed;\nvarying float vSeedH;\nvarying float vLen;\nvarying vec4 vApt;\nvarying vec2 vLoc;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvFac = aFac; vSeed = aSeed; vSeedH = aH; vLen = aLen; vApt = aApt; vLoc = aLoc;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
         varying vec2 vFac; varying float vSeed; varying float vSeedH; varying float vLen; uniform float uWin;
+        varying vec4 vApt; varying vec2 vLoc; uniform sampler2D uDigits;
+        ${facadeTex ? 'uniform sampler2D uPlaster; uniform sampler2D uBrick;' : ''}
         float hh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        {
+        float gGlass = 0.0;
+        if (vApt.x < 0.5) {
           float tall = step(20.0, vSeedH);
           vec2 cell = vec2(vFac.x / mix(3.4, 2.7, tall), vFac.y / 2.8);
           vec2 id = floor(cell); vec2 f = fract(cell);
+          float aa = clamp(max(fwidth(cell.x), fwidth(cell.y)) * 1.6 - 0.35, 0.0, 1.0);   // 1 = too far to resolve a window
+          float near = 1.0 - aa;
+          // ---- wall surface: painted concrete everywhere, brick on some low-rise blocks (Poly Haven CC0 textures)
+          float bh = hh(vec2(vSeed, 11.0));
+          float brick = (1.0 - tall) * step(0.55, bh);
+          ${facadeTex ? `
+          vec3 pl = texture2D(uPlaster, vFac / 3.2 + bh * 7.0).rgb * 2.0;
+          vec3 br = texture2D(uBrick, vFac / 1.3).rgb;
+          diffuseColor.rgb = mix(diffuseColor.rgb * mix(vec3(1.0), pl, 0.55), mix(br * 1.1, vec3(0.42, 0.25, 0.2), aa), brick);` : ''}
+          // rain streaks running down from the roof line and window sills
+          float streak = hh(vec2(floor(vFac.x * 1.6), vSeed)) * smoothstep(0.0, 1.0, vFac.y / max(vSeedH, 1.0));
+          diffuseColor.rgb *= 1.0 - 0.12 * streak * near * (1.0 - brick);
           // apartments: full-width balcony glazing with slab edges; others: punched windows
           float win = mix(step(0.16, f.x) * step(f.x, 0.84) * step(0.3, f.y) * step(f.y, 0.86),
                           step(0.05, f.x) * step(f.x, 0.95) * step(0.22, f.y) * step(f.y, 0.92), tall) * step(1.0, vFac.y);
@@ -221,7 +295,7 @@ export function buildCity(scene, city, terrain, density) {
           float base = 1.0 - smoothstep(0.0, 6.0, vFac.y);
           float roofBand = step(vSeedH - 2.2, vFac.y);
           float pier = tall * step(0.94, fract(vFac.x / 13.5));
-          diffuseColor.rgb *= (1.0 - 0.35 * base) * mix(1.0, 1.12, slab) * mix(1.0, 0.86, roofBand);
+          diffuseColor.rgb *= (1.0 - 0.35 * base) * mix(1.0, 1.16, slab) * mix(1.0, 0.86, roofBand);
           float endWall = tall * step(0.5, vLen);
           win *= (1.0 - pier) * (1.0 - roofBand) * (1.0 - endWall);
           // apartment end walls: plain with a coloured accent band near the top
@@ -234,19 +308,98 @@ export function buildCity(scene, city, terrain, density) {
           float signB = low * step(3.6, vFac.y) * (1.0 - step(4.5, vFac.y));
           float hs2 = hh(vec2(floor(vFac.x / 9.0), vSeed));
           vec3 signCol = hs2 < 0.33 ? vec3(1.0, 0.35, 0.2) : hs2 < 0.66 ? vec3(0.3, 0.7, 1.0) : vec3(1.0, 0.85, 0.35);
-          totalEmissiveRadiance += uWin * vec3(1.0, 0.82, 0.6) * shop * 1.4 * step(0.35, hh(vec2(floor(vFac.x / 5.0), vSeed + 3.0))) + uWin * signCol * signB * 1.8 * step(0.45, hs2);
+          totalEmissiveRadiance += uWin * vec3(1.0, 0.82, 0.6) * shop * 1.4 * step(0.35, hh(vec2(floor(vFac.x / 5.0), vSeed + 3.0))) + uWin * signCol * signB * (1.8 + 0.6 * near) * step(0.45, hs2);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.75, 0.7, 0.6), signCol, 0.55), signB * step(0.45, hs2) * 0.7);
+          // ---- glass: window frames and mullions, dark tinted panes that mirror the sky
+          float wx = tall > 0.5 ? (f.x - 0.05) / 0.9 * 3.0 : (f.x - 0.16) / 0.68 * 2.0;
+          float wy = tall > 0.5 ? (f.y - 0.22) / 0.70 : (f.y - 0.3) / 0.56;
+          float edge = min(min(fract(wx), 1.0 - fract(wx)) * (tall > 0.5 ? 0.9 : 0.68) * mix(2.7, 3.4, 1.0 - tall), min(wy, 1.0 - wy) * 2.8);
+          float frame = (1.0 - step(0.07, edge)) * near;
+          float transom = tall * (1.0 - step(0.03, abs(wy - 0.72))) * near;
+          float glass = win * (1.0 - max(frame, transom)) * (1.0 - shop);
+          float lifted = max(frame, transom) * win;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.86, 0.84), lifted * 0.8);
+          float paneTint = hh(id + vec2(vSeed, 2.0));
+          vec3 glassCol = mix(vec3(0.07, 0.09, 0.11), vec3(0.13, 0.15, 0.16), paneTint);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(glassCol, diffuseColor.rgb * 0.45, aa * 0.6), glass);
+          diffuseColor.rgb *= mix(1.0, 0.82, rail * win);
+          roughnessFactor = mix(roughnessFactor, mix(0.2, 0.45, aa), glass); gGlass = glass;
+          // ---- night: lit rooms behind the glass
           diffuseColor.rgb *= mix(1.0, 0.35, shop);
           float h = hh(id + vec2(vSeed * 3.17, vSeed * 1.31));
           float floorLit = step(0.25, hh(vec2(id.y, vSeed)));
           float lit = step(0.74, h) * win * floorLit;
-          float aa = clamp(max(fwidth(cell.x), fwidth(cell.y)) * 1.6 - 0.35, 0.0, 1.0);
-          lit = mix(lit, 0.1, aa); win = mix(win, 0.45, aa);
+          lit = mix(lit, 0.1, aa);
           vec3 wc = mix(vec3(1.0, 0.74, 0.46), vec3(0.82, 0.9, 1.0), step(0.86, h));
-          totalEmissiveRadiance += wc * lit * uWin * (0.5 + 0.9 * fract(h * 13.0));
-          diffuseColor.rgb *= mix(1.0, mix(0.32, 0.5, rail), win);
-        }`);
+          totalEmissiveRadiance += wc * lit * uWin * (0.5 + 0.9 * fract(h * 13.0)) * mix(1.0, 0.8, frame);
+        } else {
+          // ---- slab apartment (판상형): balcony side, plain back, end walls with the block number
+          float fl = vFac.y / 2.8; float fy = fract(fl); float fid = floor(fl);
+          float aa = clamp(max(fwidth(fl), fwidth(vLoc.x / 2.4)) * 2.2 - 0.35, 0.0, 1.0); float near = 1.0 - aa;
+          float topB = step(vSeedH - 1.4, vFac.y);
+          float lived = step(1.0, fid) * (1.0 - topB);
+          vec3 body = diffuseColor.rgb;
+          ${facadeTex ? 'body *= mix(vec3(1.0), texture2D(uPlaster, vFac / 3.2 + vSeed).rgb * 2.0, 0.35 * near + 0.1);' : ''}
+          float cp = vApt.w;
+          vec3 accent = cp < 0.25 ? vec3(0.08, 0.24, 0.45) : cp < 0.5 ? vec3(0.42, 0.12, 0.12) : cp < 0.75 ? vec3(0.1, 0.33, 0.25) : vec3(0.36, 0.28, 0.18);
+          vec3 c = body;
+          if (vApt.y > 0.5) {
+            float lx = vLoc.y - vLoc.x;   // wall-local x runs right-to-left seen from outside: flip so the number reads correctly
+            float ex = lx / max(vLoc.y, 1.0);
+            // two accent strips running up the end wall and a band under the roof
+            float strip = (step(0.1, ex) * (1.0 - step(0.17, ex)) + step(0.83, ex) * (1.0 - step(0.9, ex))) * step(2.8, vFac.y) * (1.0 - step(vSeedH - 9.0, vFac.y));
+            float band = step(vSeedH - 3.0, vFac.y) * (1.0 - topB);
+            c = mix(c, accent, max(strip * 0.85, band * 0.7));
+            // block number near the top, e.g. 103동
+            float numH = clamp(vLoc.y * 0.26, 3.4, 5.6);
+            float ny = (vFac.y - (vSeedH - 4.2 - numH)) / numH;
+            float nx = (lx - vLoc.y * 0.5) / (numH * 0.6) + 2.0;
+            if (ny > 0.0 && ny < 1.0 && nx > 0.0 && nx < 4.0) {
+              float gi = floor(nx); float gx = fract(nx);
+              float num = 101.0 + mod(floor(vSeed * 0.731 + 0.5), 14.0);
+              float dg = gi < 0.5 ? floor(num / 100.0) : gi < 1.5 ? mod(floor(num / 10.0), 10.0) : gi < 2.5 ? mod(num, 10.0) : 10.0;
+              float glyph = texture2D(uDigits, vec2((dg + gx) / 11.0, ny)).a;
+              c = mix(c, accent * 0.85, glyph * (1.0 - 0.5 * aa));
+            }
+            // a column of small stair-hall windows
+            float sw = step(abs(ex - 0.5), 0.035) * step(0.45, fy) * (1.0 - step(0.8, fy)) * lived * (1.0 - step(vSeedH - 5.2 - numH, vFac.y));
+            c = mix(c, vec3(0.12, 0.14, 0.16), sw * near);
+          } else {
+            float bays = max(1.0, floor(vLoc.y / 10.0 + 0.5)); float bx = vLoc.x / (vLoc.y / bays); float fb = fract(bx); float bid = floor(bx);
+            float glass, rail = 0.0;
+            if (vApt.z > 0.5) {
+              // balcony: railing panel, then full-height glazing; living room + bedroom per unit
+              float span = step(0.035, fb) * (1.0 - step(0.6, fb)) + step(0.64, fb) * (1.0 - step(0.965, fb));
+              rail = span * step(0.09, fy) * (1.0 - step(0.4, fy)) * lived;
+              glass = span * step(0.42, fy) * (1.0 - step(0.93, fy)) * lived;
+            } else {
+              // back side: punched windows
+              float span = step(0.1, fb) * (1.0 - step(0.38, fb)) + step(0.56, fb) * (1.0 - step(0.86, fb));
+              glass = span * step(0.42, fy) * (1.0 - step(0.84, fy)) * lived;
+              c *= 1.0 - 0.06 * step(0.9, fy);
+            }
+            float mx = vLoc.x / 2.4; float mull = (1.0 - step(0.03, min(fract(mx), 1.0 - fract(mx)))) * near * near;
+            float transom = (1.0 - step(0.02, abs(fy - 0.8))) * near * near * vApt.z;
+            float frame = max(mull, transom) * glass;
+            glass *= 1.0 - frame;
+            float pane = hh(vec2(bid, fid) + vSeed);
+            vec3 gc = mix(vec3(0.07, 0.09, 0.11), vec3(0.15, 0.16, 0.16), pane);
+            gc = mix(gc, vec3(0.42, 0.4, 0.36), step(0.85, pane) * step(0.55, fy) * 0.5 * near);   // curtains drawn in some rooms
+            c = mix(c, vec3(0.9, 0.9, 0.88), frame);
+            c = mix(c, mix(vec3(0.56, 0.62, 0.65), body * 0.85, 0.35), rail * 0.85);
+            c = mix(c, mix(gc, body * 0.5, aa * 0.65), glass);
+            roughnessFactor = mix(roughnessFactor, mix(0.22, 0.45, aa), glass); gGlass = glass;
+            float lit = step(0.7, hh(vec2(bid * 3.1 + vSeed, fid))) * glass;
+            lit = mix(lit, 0.12 * lived, aa);
+            totalEmissiveRadiance += mix(vec3(1.0, 0.75, 0.48), vec3(0.85, 0.92, 1.0), step(0.85, pane)) * lit * uWin * (0.6 + 0.6 * pane);
+          }
+          c *= mix(0.72, 1.0, step(1.0, fid));     // ground floor (pilotis, entrances) in shade
+          diffuseColor.rgb = c;
+        }`)
+      // glass mirrors the sky, but at grazing angles the full reflection turned whole blocks pale blue
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n reflectedLight.indirectSpecular *= mix(1.0, 0.4, gGlass);');
   };
-  mat.customProgramCacheKey = () => 'osmcity';
+  mat.customProgramCacheKey = () => 'osmcity2' + (facadeTex ? 't' : '');
   const walls = new THREE.Mesh(g, mat); walls.castShadow = true; walls.receiveShadow = true; scene.add(walls);
   const rg = new THREE.BufferGeometry();
   rg.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3)); rg.setAttribute('color', new THREE.Float32BufferAttribute(rcol, 3));
@@ -263,6 +416,19 @@ export function buildCity(scene, city, terrain, density) {
     M4.makeRotationY(a).scale(new THREE.Vector3(3, 2.2, 3)).setPosition(x + Math.cos(a) * 6, y, z - Math.sin(a) * 6); cm.setMatrixAt(k++, M4);
   }
   cm.count = k; cm.instanceMatrix.needsUpdate = true; cm.computeBoundingSphere(); cm.castShadow = true; cm.receiveShadow = true; scene.add(cm);
+  // balcony slabs and unit dividers
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  for (const [list, shade] of [[slabs, 1.04], [fins, 0.96]]) {
+    if (!list.length) continue;
+    const im = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }), list.length);
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), cc = new THREE.Color();
+    list.forEach(([x, y, z, ang, len, dep, ht, tint], i) => {
+      q.setFromAxisAngle(up, -ang);
+      M4.compose(new THREE.Vector3(x, y + ht / 2, z), q, new THREE.Vector3(len, ht, dep)); im.setMatrixAt(i, M4);
+      im.setColorAt(i, cc.setRGB(tint[0] * shade, tint[1] * shade, tint[2] * shade));
+    });
+    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  }
   // sparse generic blocks beyond the mapped area
   const far = buildFarCity(scene, terrain, density);
   return { uWin, uWinFar: far.uWin };
@@ -287,10 +453,16 @@ function buildFarCity(scene, terrain, density) {
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\nvNW = normalize(mat3(modelMatrix * instanceMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec3 vNW;\nuniform float uWin;\nfloat hh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        vec2 blk = floor(vWP.xz / 40.0); float bt = hh(blk);
+        diffuseColor.rgb *= mix(vec3(1.06, 1.04, 1.0), vec3(0.86, 0.9, 0.95), bt) * (0.9 + 0.2 * hh(blk + 5.0));
         if (abs(vNW.y) < 0.5) { float a = abs(vNW.x) > 0.5 ? vWP.z : vWP.x; vec2 cell = vec2(a / 3.6, vWP.y / 2.9);
           float aa = clamp(max(fwidth(cell.x), fwidth(cell.y)) * 1.6 - 0.35, 0.0, 1.0);
-          float lit = mix(step(0.78, hh(floor(cell))), 0.1, aa);
-          totalEmissiveRadiance += vec3(1.0, 0.76, 0.5) * lit * uWin; diffuseColor.rgb *= 0.8; } else diffuseColor.rgb *= 0.55;`);
+          float fy = fract(cell.y);
+          // apartment-style bands: pale floor slab, dark glazing above it, softened with distance
+          float glazing = mix(step(0.2, fy) * step(fy, 0.86), 0.62, aa);
+          diffuseColor.rgb = mix(diffuseColor.rgb * 1.1, vec3(0.2, 0.24, 0.28), glazing * 0.75);
+          float lit = mix(step(0.78, hh(floor(cell))) * step(0.2, fy) * step(fy, 0.86), 0.1, aa);
+          totalEmissiveRadiance += vec3(1.0, 0.76, 0.5) * lit * uWin; } else diffuseColor.rgb *= 0.55;`);
   };
   mat.customProgramCacheKey = () => 'farcity';
   const mesh = new THREE.InstancedMesh(geo, mat, list.length); const m = new THREE.Matrix4();

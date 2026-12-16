@@ -4,6 +4,30 @@ import { canvasTex, fillNoise, noise, rng } from './util.js';
 export const LINE4 = '#00a5de';
 export const FONT = '"Noto Sans KR","Noto Sans CJK KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif';
 
+// Swap the hand-painted outdoor textures for Poly Haven photo textures (CC0) once they are loaded.
+export function usePhotoTextures(T, A, aniso) {
+  const ph = (f, srgb) => { const t = A.get(f); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.needsUpdate = true; return t; };
+  T.concrete = ph('ph_concrete.jpg', true); T.concreteN = ph('ph_concrete_n.jpg');
+  T.gravel = ph('ph_ballast.jpg', true); T.gravelN = ph('ph_ballast_n.jpg');
+  T.paving = ph('ph_paving.jpg', true); T.pavingN = ph('ph_paving_n.jpg');
+  T.asphaltN = ph('ph_asphalt_n.jpg');
+  T.grassDetail = ph('ph_grass_detail.jpg', true);
+  T.brick = ph('ph_brick.jpg', true); T.plaster = ph('ph_plaster.jpg');
+  // Road: x across 14.3 m (3 lanes), y along 12 m. Asphalt photo tiles every ~3 m, markings painted on top.
+  const img = A.get('ph_asphalt.jpg').image;
+  T.road = canvasTex(1024, 860, (g, w, h) => {
+    const tx = w * 3 / 14.3, ty = h * 3 / 12;
+    for (let y = 0; y < h; y += ty) for (let x = 0; x < w; x += tx) g.drawImage(img, x, y, tx + 1, ty + 1);
+    g.fillStyle = 'rgba(30,30,32,0.18)'; g.fillRect(0, 0, w, h);
+    const lane = (m) => (m / 14.3) * w;
+    g.globalAlpha = 0.92;
+    g.fillStyle = '#d8b23a'; g.fillRect(lane(0.25), 0, 9, h); g.fillRect(lane(0.45), 0, 9, h);
+    g.fillStyle = '#dcdcd6'; g.fillRect(lane(13.9), 0, 10, h);
+    for (const m of [4.95, 9.55]) for (let y = 0; y < h; y += h / 2) g.fillRect(lane(m), y, 9, h / 4);
+    g.globalAlpha = 1;
+  }, { aniso });
+}
+
 export function makeTextures(aniso) {
   const T = {};
   T.concrete = canvasTex(512, 512, (g, w, h) => {

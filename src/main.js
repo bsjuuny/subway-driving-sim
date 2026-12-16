@@ -8,9 +8,9 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { N8AOPass } from 'n8ao';
 import { loadAssets, bakedMaterial, prepLightmap } from './modules.js';
 import { buildRoute, reverseRoute, Terrain } from './route.js';
-import { makeTextures } from './textures.js';
+import { makeTextures, usePhotoTextures } from './textures.js';
 import { buildSky, buildTerrain, buildWater, buildCity, buildTrees, buildMountains, buildRiverside, cutMask, PRESETS } from './world.js';
-import { buildRain, buildDroplets } from './weather.js';
+import { buildRain, buildDroplets, makeWind } from './weather.js';
 import { buildPassengers } from './passengers.js';
 import { buildInfra, TRACK, makeFleet } from './infra.js';
 import { buildStation } from './stations.js';
@@ -69,6 +69,7 @@ async function main() {
   const camera = new THREE.PerspectiveCamera(58, 1, 0.3, 13000);   // tight near/far keeps distant depth stable (no z-fighting shimmer)
   const T = makeTextures(renderer.capabilities.getMaxAnisotropy());
   const A = await loadAssets('assets/', (p, n, t) => progress(0.08 + p * 0.3, `지도·모델 불러오는 중 · ${(n / 1048576).toFixed(1)} / ${(t / 1048576).toFixed(1)} MB`));
+  usePhotoTextures(T, A, Math.min(8, renderer.capabilities.getMaxAnisotropy()));
   const city = A.get('city.json');
   const terrain = new Terrain(city, A.get('terrain.png').image);
   const R = buildRoute(city);
@@ -109,7 +110,7 @@ async function main() {
   const water = buildWater(scene, T, tier, sunDir, city, terrain);
   buildMountains(scene);
   await frame(); progress(0.3, '강변 도시 짓는 중');
-  const cityW = buildCity(scene, city, terrain, q.density);
+  const cityW = buildCity(scene, city, terrain, q.density, T);
   buildTrees(scene, city, tier);
   const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), makeFleet, tier);
   const outdoor = scene.children.slice(outdoorFrom).filter((o) => !o.isLight);
@@ -160,14 +161,15 @@ async function main() {
   const cab = buildCab(kit); scene.add(cab.group);
   const head = new THREE.SpotLight(0xfff4e0, 0, 260, 0.34, 0.75, 1.5); scene.add(head, head.target);
   const rain = buildRain(scene, tier);
-  const drops = buildDroplets(cab.group);
+  const drops = buildDroplets(cab.group, tier);
+  let wind = makeWind(0);
   const pax = buildPassengers(scene, path, tier);
   // time of day and weather
   let ENV = { time: 'dusk', rain: false, P: PRESETS.dusk, envBase: scene.environmentIntensity };
   const applyEnv = (time, wet) => {
     const P = sky.set(time, wet); ENV = { time, rain: wet, P, envBase: scene.environmentIntensity };
     lightAxes();
-    cityW.uWin.value = P.win * (wet ? 1.15 : 1); cityW.uWinFar.value = P.win * 0.8;
+    cityW.uWin.value = P.win * (wet ? 1.15 : 1); cityW.uWinFar.value = P.win * 0.8; for (const m of infra.nightLit || []) m.emissiveIntensity = m.userData.lit * Math.min(1.6, P.win / 1.5);
     const wu = water.water.material.uniforms;
     if (wu && wu.sunDirection) { wu.sunDirection.value.copy(sunDir); wu.sunColor.value.setHex(P.light.color); }
     run.rain = wet;
@@ -225,7 +227,7 @@ async function main() {
       fragmentShader: `uniform sampler2D tDiffuse; uniform float uAmt; uniform vec2 uC; varying vec2 vUv;
         void main(){
           vec2 d = vUv - uC; float r = length(d * vec2(1.6, 1.0));
-          float w = smoothstep(0.3, 0.9, r) * uAmt;
+          float w = smoothstep(0.42, 0.95, r) * uAmt;
           vec4 c = texture2D(tDiffuse, vUv);
           if (w < 0.0005) { gl_FragColor = c; return; }
           vec4 acc = c; float n = 1.0;
@@ -434,6 +436,7 @@ async function main() {
     started = true; $('start').hidden = true; document.body.classList.add('running');
     D = DIRS[tutorial ? 'fwd' : $('dirSel').value] || DIRS.fwd;
     applyEnv(tutorial ? 'dusk' : $('timeSel').value, !tutorial && $('wxSel').value === 'rain');
+    wind = makeWind(tutorial ? 0 : +($('windSel').value || 0), (Date.now() / 1000) | 0);
     run.eventsOn = !tutorial && $('evtChk').checked;
     setupDirection(); oppState.spawned = false; opp.group.visible = false;
     run.mode = tutorial ? 'tut' : challenge ? 'chal' : auto ? 'watch' : 'drive';
@@ -719,8 +722,12 @@ async function main() {
     // rain, drops on the glass, platform crowds
     const outdoor = view.mode === 'chase' ? 1 : amb > 0.7 && amb < 0.74 ? 0 : amb;
     path.frame(u, F); tmp.copy(F.tan).multiplyScalar(run.v * D.dir);
-    rain.update(dt, camera.position, tmp, ENV.rain ? 1 : 0, ENV.rain ? 1 : 0, ENV.time === 'night');
-    drops.update(dt, ENV.rain ? 1 : 0, outdoor, wiperA, lerp(0.25, ENV.time === 'night' ? 0.35 : 1, amb));
+    const wetAir = amb > 0.9 ? amb : 0;   // no rain in the tunnel, under the station roofs or in the portal mouth
+    const W = wind.at(simTime);
+    rain.update(dt, camera.position, tmp, ENV.rain ? 1 : 0, wetAir, ENV.time === 'night', W);
+    // wind blowing against the front of the train adds to the airflow over the windscreen
+    const headwind = -(W.x * F.tan.x + W.z * F.tan.z) * D.dir;
+    drops.update(dt, ENV.rain ? 1 : 0, wetAir, wiperA, lerp(0.25, ENV.time === 'night' ? 0.35 : 1, amb), run.v, headwind);
     sound.rain(ENV.rain && started ? outdoor : 0);
     pax.update(dt, (st, car) => ((st.role === 'start') === atStart ? Math.min(run.door.R[car], run.psd.pos[car]) : 0), (st) => Math.abs(camU - (st.u0 + st.u1) / 2) < 450, started);
     indoorUniforms.uAmbient.value = 1;
@@ -744,7 +751,7 @@ async function main() {
     // speed cues: slight FOV widening and edge blur grow with speed
     const fovT = baseFov() + (view.mode === 'chase' ? 0 : sp * sp * 6);
     if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
-    if (blur) { const amt = view.mode === 'chase' ? 0 : clamp((run.v - 6) / 20) * 0.06; blur.uniforms.uAmt.value = amt; blur.enabled = amt > 0.002; }
+    if (blur) { const amt = view.mode === 'chase' ? 0 : clamp((run.v * 3.6 - 30) / 40) * 0.032; blur.uniforms.uAmt.value = amt; blur.enabled = amt > 0.002; }   // none below 30 km/h, full at 70; kept light so cars and people beside the train stay readable
     // platform CCTV picture on the cab monitor (stations only, cab view, not on low quality)
     cctvTick++;
     const stHere = atStart ? SS.start : SS.end;
@@ -799,7 +806,7 @@ async function main() {
     view: setView, look(yaw, pitch, dist) { view.yaw = yaw; view.pitch = pitch; if (dist) view.dist = dist; },
     settle(n = 1) { for (let i = 0; i < n; i++) render(0.5); },
     scene, render: () => render(0.016), info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, progs: renderer.info.programs.length }), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
-    cab, camera, pax, ichon, dongjak, get ao() { return ao; }, get bloom() { return bloom; }, get blur() { return blur; }, get composer() { return composer; }, pick(x, y) { ndc.set(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); return ray.intersectObjects(scene.children, true).slice(0, 3).map((h) => h.object.name + '|' + (h.object.material && h.object.material.name) + '|' + h.distance.toFixed(2)); }, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
+    cab, camera, pax, ichon, dongjak, get ao() { return ao; }, get bloom() { return bloom; }, get blur() { return blur; }, get composer() { return composer; }, pick(x, y) { ndc.set(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); return ray.intersectObjects(scene.children, true).filter((h) => h.distance > 4).slice(0, 2).map((h) => h.object.name + '|' + (h.object.material && h.object.material.name) + '|' + h.distance.toFixed(2) + '|' + h.point.toArray().map((v) => v.toFixed(1)).join(',')); }, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
   };
 }
 
