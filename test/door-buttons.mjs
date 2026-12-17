@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { DoorButtons } from '../src/doorButtons.js';
+let opens=0;
+const d=new DoorButtons(()=>opens++);
+d.down('mouse',1);assert.equal(opens,0);d.up('mouse');
+d.down('mouse',2);assert.equal(opens,0);d.up('mouse');
+d.down('j',1);d.down('k',2);assert.equal(opens,1);
+d.down('j',1);d.down('k',2);assert.equal(opens,1,'key repeat must not re-open');
+d.up('k');assert.equal(d.held(1),true);d.up('j');
+d.down('touch1',2);d.down('touch2',1);assert.equal(opens,2,'either pressing order works');
+d.reset();assert.equal(d.both,false);
+d.down('touch2',1);assert.equal(opens,2,'cancelled contact cannot remain armed');
+d.down('j',1);d.up('touch2');assert.equal(d.held(1),true,'independent sources for one contact');
+d.down('mouse',2);assert.equal(opens,3);
+d.up('j');d.up('mouse');assert.equal(d.both,false);
+console.log('PASS: two simultaneous contacts, release, repeat, cancellation and mixed input sources');

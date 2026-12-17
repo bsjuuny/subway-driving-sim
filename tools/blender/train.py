@@ -12,12 +12,12 @@ reset()
 
 # --- materials (names are read by the game)
 M = dict(
-    body=mat('body', (0.80, 0.81, 0.82), 0.55, 0.32),
-    stripe=mat('stripe', (0.0, 0.42, 0.72), 0.1, 0.4),
-    door=mat('door', (0.74, 0.75, 0.77), 0.6, 0.3),
+    body=mat('body', (0.68, 0.73, 0.73), 0.65, 0.4),
+    stripe=mat('stripe', (0.025, 0.19, 0.30), 0.15, 0.48),
+    door=mat('door', (0.59, 0.65, 0.66), 0.72, 0.38),
     glass=mat('glass', (0.05, 0.07, 0.08), 0.0, 0.05),
-    interior=mat('interior', (0.86, 0.86, 0.84), 0.0, 0.6),
-    seat=mat('seat', (0.10, 0.32, 0.52), 0.0, 0.7),
+    interior=mat('interior', (0.76, 0.79, 0.75), 0.0, 0.68),
+    seat=mat('seat', (0.07, 0.17, 0.23), 0.0, 0.86),
     floor=mat('floor', (0.35, 0.36, 0.38), 0.0, 0.8),
     pole=mat('pole', (0.8, 0.8, 0.8), 0.9, 0.25),
     lamp=mat('lamp', (1, 1, 1), 0, 0.5, emit=(1.0, 0.97, 0.9), emit_strength=6),
@@ -28,9 +28,9 @@ M = dict(
     head=mat('headlight', (1, 1, 1), 0, 0.2, emit=(1, 0.97, 0.88), emit_strength=20),
     tail=mat('taillight', (0.5, 0.02, 0.02), 0, 0.3),
     dest=mat('dest', (0.02, 0.02, 0.02), 0, 0.4),
-    cab=mat('cab', (0.17, 0.18, 0.2), 0.1, 0.7),
-    cabdesk=mat('cabdesk', (0.09, 0.095, 0.105), 0.1, 0.55),
-    cabtrim=mat('cabtrim', (0.32, 0.33, 0.35), 0.4, 0.4),
+    cab=mat('cab', (0.69, 0.68, 0.61), 0.02, 0.72),
+    cabdesk=mat('cabdesk', (0.055, 0.068, 0.079), 0.12, 0.54),
+    cabtrim=mat('cabtrim', (0.46, 0.52, 0.52), 0.52, 0.48),
     screen1=mat('screen_speed', (0.01, 0.01, 0.01), 0, 0.2),
     screen2=mat('screen_tcms', (0.01, 0.01, 0.01), 0, 0.2),
     btn_g=mat('btn_green', (0.1, 0.6, 0.2), 0, 0.3, emit=(0.2, 1, 0.35), emit_strength=3),
@@ -217,8 +217,16 @@ def stripes(lead):
     parts = []
     zz1 = HALF - (1.9 if lead else 0.02)
     for s in (-1, 1):
-        parts.append(box('st', (s * (W / 2 + 0.004), 1.78, (-HALF + zz1) / 2), (0.01, 0.14, zz1 + HALF - 0.04), M['stripe']))
-        parts.append(box('st2', (s * (W / 2 + 0.004), 3.05, (-HALF + zz1) / 2), (0.01, 0.05, zz1 + HALF - 0.04), M['stripe']))
+        parts.append(box('st', (s * (W / 2 + 0.004), 1.52, (-HALF + zz1) / 2), (0.01, 0.23, zz1 + HALF - 0.04), M['stripe']))
+        parts.append(box('st2', (s * (W / 2 + 0.004), 3.05, (-HALF + zz1) / 2), (0.01, 0.035, zz1 + HALF - 0.04), M['stripe']))
+        # Pressed stainless-steel ribs below the windows, cut at each doorway.
+        doors = DOORS_LEAD if lead else DOORS
+        edges = [-HALF + .2] + sum([[d - .72, d + .72] for d in doors], []) + [zz1 - .1]
+        for i in range(0, len(edges), 2):
+            a, b = edges[i:i+2]
+            if b <= a: continue
+            for y in (1.27, 1.32):
+                parts.append(box('body_rib', (s*(W/2+.012), y, (a+b)/2), (.018,.012,b-a), M['door']))
     return parts
 
 def interior(lead):
@@ -302,10 +310,13 @@ def underframe(lead, panto):
 def front_details():
     p = []
     for s in (-1, 1):
-        p.append(box('hl', (s * 1.0, 1.42, 9.67), (0.2, 0.13, 0.04), M['head'], bevel=0.02))
+        p.append(box('headlight_bezel', (s * 1.0, 1.42, 9.66), (0.3, 0.19, 0.045), M['dark'], bevel=0.035, segs=3))
+        p.append(box('hl', (s * 1.0, 1.42, 9.695), (0.23, 0.08, 0.02), M['head'], bevel=0.018, segs=3))
         p.append(box('tl', (s * 1.24, 1.42, 9.62), (0.18, 0.13, 0.04), M['tail'], bevel=0.02))
     p.append(box('dest', (0, 3.5, 9.3), (1.28, 0.18, 0.02), M['dest']))
-    p.append(box('fstripe', (0, 1.7, 9.76), (2.3, 0.08, 0.03), M['stripe']))
+    p.append(box('fstripe', (0, 1.72, 9.76), (2.3, 0.17, 0.03), M['stripe'], bevel=0.025))
+    for x in (-.68,-.51,-.34,.34,.51,.68):
+        p.append(box('front_vent', (x, 1.16, 9.74), (.11,.025,.015), M['dark']))
     p.append(box('coupler', (0, 0.85, 9.95), (0.35, 0.3, 0.6), M['dark'], bevel=0.04))
     p.append(box('bumper', (0, 1.05, 9.55), (2.8, 0.16, 0.4), M['under'], bevel=0.04))
     # wiper on the outside of the windscreen
@@ -354,17 +365,17 @@ def controls():
     # one-handle master controller (left hand). Local +x rotation tips the grip forward = brake.
     shaft = cyl('mcs', (0, 0.11, 0), 0.016, 0.22, 'y', M['steel'], 10)
     grip = box('mcg', (0, 0.23, 0), (0.17, 0.045, 0.055), M['rubber'], bevel=0.018)
-    knob = box('mcd', (0, 0.255, 0), (0.05, 0.01, 0.03), M['btn_y'])
+    knob = box('mcd', (0, 0.255, 0), (0.05, 0.01, 0.03), M['rubber'])
     # dead-man grip: a sprung sleeve under the handle the driver keeps squeezed
-    dm = box('mcdm', (0, 0.198, 0.0), (0.13, 0.022, 0.07), M['btn_b'], bevel=0.008)
+    dm = box('mcdm', (0, 0.198, 0.0), (0.13, 0.022, 0.07), M['rubber'], bevel=0.008)
     c.append(part('ctl_mc', [shaft, grip, knob, dm], (1.05, 1.965, 8.56)))
     # direction controller (reverser): small lever, forward = 전진
     rs = cyl('rvs', (0, 0.06, 0), 0.011, 0.12, 'y', M['steel'], 8)
-    rh = box('rvh', (0, 0.125, 0), (0.035, 0.05, 0.022), M['btn_w'], bevel=0.008)
+    rh = box('rvh', (0, 0.125, 0), (0.035, 0.05, 0.032), M['rubber'], bevel=0.012)
     c.append(part('ctl_rev', [rs, rh], (-0.12, desk_y(8.66) + 0.02, 8.66), DESK))
     # cab key switch
     kb = cyl('kbody', (0, 0, 0), 0.022, 0.03, 'y', M['steel'], 12)
-    kk = box('kbow', (0, 0.045, 0), (0.008, 0.05, 0.03), M['btn_y'], bevel=0.004)
+    kk = box('kbow', (0, 0.025, 0), (0.045, 0.018, 0.025), M['steel'], bevel=0.004)
     c.append(part('ctl_key', [kb, kk], (-0.46, desk_y(8.7) + 0.015, 8.7), DESK))
     # desk buttons: left wing, in front of the driver, right wing
     for name, x, z, m, r in [
@@ -377,10 +388,15 @@ def controls():
         ('btn_head', -1.02, 8.86, M['btn_w'], 0.02), ('btn_wiper', -1.14, 8.86, M['btn_w'], 0.02),
         ('btn_brktest', -0.74, 9.04, M['btn_y'], 0.02), ('btn_light', -0.86, 9.04, M['btn_w'], 0.02),
     ]:
-        c.append(button(name, x, z, m, r))
+        if name in ('btn_baton','btn_batoff','btn_panup','btn_pandn','btn_hscbon','btn_hscboff','btn_head','btn_wiper','btn_brktest','btn_light','btn_pbon','btn_pboff'):
+            rim=box('square_rim',(0,-.009,0),(.055,.018,.055),M['rubber'],bevel=.004)
+            cap=box('square_cap',(0,.003,0),(.039,.012,.039),m,bevel=.003)
+            c.append(part(name,[rim,cap],(x,desk_y(z)+.012,z),DESK))
+        else:
+            c.append(button(name, x, z, m, r))
     # emergency brake: red mushroom
     st = cyl('ebs', (0, 0, 0), 0.016, 0.04, 'y', M['steel'], 10)
-    cap = cyl('ebc', (0, 0.03, 0), 0.042, 0.025, 'y', M['btn_r'], 18, r2=0.036)
+    cap = cyl('ebc', (0, 0.03, 0), 0.042, 0.025, 'y', mat('cab_emergency',(.42,.035,.025),0,.38), 48, r2=0.036)
     eb = part('btn_eb', [st, cap], (1.3, desk_y(8.98) + 0.02, 8.98)); eb.rotation_euler = DESK; c.append(eb)
     # door control panels on both side walls (s = +1 left, -1 right)
     for s, side in ((1, 'L'), (-1, 'R')):
@@ -414,10 +430,28 @@ def door_leaf():
 def cab_interior():
     p = []
     # console: base and sloped desk top
-    p.append(box('cons', (0, 1.45, 9.1), (W - 0.2, 0.72, 0.75), M['cabdesk'], bevel=0.03))
-    top = box('desk', (0, 1.84, 8.95), (W - 0.2, 0.05, 0.95), M['cabdesk'], bevel=0.02)
+    p.append(box('cons', (0, 1.45, 9.1), (W - 0.2, 0.72, 0.75), M['cabdesk'], bevel=0.07, segs=4))
+    top = box('desk', (0, 1.84, 8.95), (W - 0.2, 0.05, 0.95), M['cabdesk'], bevel=0.035, segs=3)
     top.rotation_euler = DESK
     p.append(top)
+    # Separate service panels, inset screw heads and wrist rail. Controls stay at
+    # their original pivots so picking, labels and lever animation remain valid.
+    for cx, width in ((-.94,.56),(.46,.76)):
+        for dx in (-width/2+.025, width/2-.025):
+            for z in (8.64,9.08):
+                fastener = cyl('desk_fastener', (cx+dx,desk_y(z)+.012,z), .008,.003,'y',M['steel'],12)
+                fastener.rotation_euler = DESK; p.append(fastener)
+    for x in (-.62,.88):
+        seam=box('panel_joint',(x,desk_y(8.85)+.002,8.85),(.004,.004,.72),M['rubber'])
+        seam.rotation_euler=DESK; p.append(seam)
+    p.append(box('wrist_rail',(.25,1.81,8.49),(1.3,.038,.045),M['rubber'],bevel=.018,segs=3))
+    for x in (-.9,.9):
+        p.append(box('service_panel',(x,1.44,8.718),(.64,.44,.012),M['cab'],bevel=.015))
+        for dx in (-.29,.29):
+            for y in (1.25,1.63):
+                p.append(cyl('service_screw',(x+dx,y,8.706),.008,.004,'z',M['steel'],12))
+        for y in (1.36,1.39,1.42,1.45):
+            p.append(box('vent_slit',(x,y,8.706),(.44,.009,.006),M['rubber']))
     # screens in bezels
     # one integrated display housing holding both LCDs (ATC on the left, TCMS touch screen on the right)
     hous = box('dhous', (0.15, 1.925, 9.03), (1.56, 0.36, 0.06), M['rubber'], bevel=0.015)
@@ -452,6 +486,9 @@ def cab_interior():
         pl = box('pil', (s * 1.38, 2.75, 9.3), (0.14, 1.3, 0.12), M['cab'], bevel=0.02)
         pl.rotation_euler = (math.radians(-18), 0, 0); p.append(pl)
     p.append(box('hdr', (0, 3.43, 9.05), (W - 0.2, 0.16, 0.3), M['cab'], bevel=0.02))
+    for s in (-1,1):
+        seal=box('window_seal',(s*1.29,2.75,9.32),(.025,1.26,.025),M['rubber'],bevel=.009)
+        seal.rotation_euler=(math.radians(-18),0,0);p.append(seal)
     # driver seat
     p.append(box('seatb', (0.35, 1.65, 7.95), (0.52, 0.12, 0.5), M['seatcab'], bevel=0.05))
     p.append(box('seatbk', (0.35, 2.05, 7.68), (0.5, 0.7, 0.1), M['seatcab'], bevel=0.05))
@@ -483,9 +520,10 @@ def build_car(name, lead, panto):
 
 lead = build_car('car_lead', True, False)
 mid = build_car('car_mid', False, True)
-cab = join('cab', cab_interior())
+from cab341000 import interior as cab341_interior, relocate as cab341_relocate
+cab = join('cab', cab341_interior(M))
 shade_smooth(cab, 30)
-ctl = controls()
+ctl = cab341_relocate(controls(), M)
 leaf = door_leaf()
 wip = wiper_arm()
 for o, x in ((mid, 6.0),):

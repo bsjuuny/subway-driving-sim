@@ -34,7 +34,9 @@ const version = hash.digest('hex').slice(0, 10);
 const r = await build({ entryPoints: ['src/main.js'], bundle: true, minify: true, write: false, format: 'iife', target: ['chrome109', 'safari16', 'firefox115'] });
 const js = r.outputFiles[0].text.replaceAll('</script', '<\\/script');
 const cfg = `window.__ASSETS=${JSON.stringify({ model: web ? 'glb' : 'gltf.json', v: web ? version : '', sizes })};`;   // cache-busting query only where the host is ours
-const html = readFileSync('template.html', 'utf8').split('/*BUNDLE*/').join(cfg + js);
+const html = readFileSync('template.html', 'utf8')
+  .replace('/*THEME*/', readFileSync('src/ui.css', 'utf8'))
+  .split('/*BUNDLE*/').join(cfg + js);
 writeFileSync(`${out}/index.html`, html);
 
 if (web) {

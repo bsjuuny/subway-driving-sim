@@ -44,13 +44,13 @@ export function makeTextures(aniso) {
     for (let i = 0; i < 2600; i++) { const v = 60 + r() * 90; g.fillStyle = `rgb(${v + 8},${v + 4},${v})`; const s = 2 + r() * 5; g.fillRect(r() * w, r() * h, s, s * (0.6 + r() * 0.6)); }
   }, { aniso });
   T.tile = canvasTex(512, 512, (g, w, h) => {
-    fillNoise(g, w, h, [222, 218, 206], 10, 13, 0);
-    g.strokeStyle = 'rgba(90,86,78,0.35)'; g.lineWidth = 3;
-    for (let x = 0; x <= w; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    fillNoise(g, w, h, [205, 212, 208], 7, 13, 0);
+    g.strokeStyle = 'rgba(55,70,66,0.28)'; g.lineWidth = 2;
+    for (let x = 0; x <= w; x += 128) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
     for (let y = 0; y <= h; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
   }, { aniso });
   T.floor = canvasTex(512, 512, (g, w, h) => {
-    fillNoise(g, w, h, [150, 150, 154], 40, 17, 30);
+    fillNoise(g, w, h, [163, 170, 168], 22, 17, 10);
     g.strokeStyle = 'rgba(40,40,44,0.5)'; g.lineWidth = 2;
     for (let x = 0; x <= w; x += 256) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
     for (let y = 0; y <= h; y += 256) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
@@ -74,8 +74,8 @@ export function makeTextures(aniso) {
   T.detail = canvasTex(512, 512, (g, w, h) => fillNoise(g, w, h, [226, 224, 220], 34, 41, 90), { aniso });
   T.detail.repeat.set(0.5, 0.5);
   T.granite = canvasTex(512, 512, (g, w, h) => {
-    fillNoise(g, w, h, [232, 232, 234], 46, 43, 20);
-    g.strokeStyle = 'rgba(60,60,64,0.45)'; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
+    fillNoise(g, w, h, [211, 216, 211], 25, 43, 14);
+    g.strokeStyle = 'rgba(60,70,65,0.3)'; g.lineWidth = 2; g.strokeRect(0, 0, w, h);
   }, { aniso });
   T.waterNormals = waterNormals();
   return T;
@@ -101,25 +101,25 @@ function waterNormals() {
 // Station name board: white panel, Line 4 colour bar, Korean name large.
 export function stationSign(name, roman, num, prev, next) {
   return canvasTex(1024, 256, (g, w, h) => {
-    g.fillStyle = '#f4f4f1'; g.fillRect(0, 0, w, h);
-    g.fillStyle = LINE4; g.fillRect(0, h - 46, w, 46);
-    g.fillStyle = '#1b1b1d'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = `700 108px ${FONT}`; g.fillText(name, w / 2, 92);
-    g.font = `500 34px ${FONT}`; g.fillStyle = '#444'; g.fillText(roman, w / 2, 170);
-    g.fillStyle = LINE4; g.beginPath(); g.arc(80, 92, 44, 0, 7); g.fill();
-    g.fillStyle = '#fff'; g.font = `700 40px ${FONT}`; g.fillText(String(num), 80, 94);
-    g.fillStyle = '#fff'; g.font = `500 30px ${FONT}`;
-    g.textAlign = 'left'; g.fillText('◀ ' + prev, 24, h - 22);
-    g.textAlign = 'right'; g.fillText(next + ' ▶', w - 24, h - 22);
+    g.fillStyle = '#e7ece8'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#267c9e'; g.fillRect(0,0,14,h);g.fillRect(0,h-6,w,6);
+    g.textBaseline='middle';g.textAlign='left';g.fillStyle='#23373f';
+    g.font=`700 96px ${FONT}`;g.fillText(name,210,91);
+    g.font=`500 31px ${FONT}`;g.fillStyle='#4c646e';g.fillText(roman,216,162);
+    g.fillStyle='#267c9e';g.beginPath();g.arc(107,96,53,0,7);g.fill();
+    g.textAlign='center';g.fillStyle='#fff';g.font=`700 40px ${FONT}`;g.fillText(String(num),107,98);
+    g.fillStyle='#cfdbd9';g.fillRect(36,194,w-72,2);
+    g.fillStyle='#304b55';g.font=`500 27px ${FONT}`;g.textAlign='left';g.fillText('◀ '+prev,40,225);
+    g.textAlign='right';g.fillText(next+' ▶',w-40,225);
   }, { clamp: true });
 }
 
 // Screen door header strip with station name and line colour.
 export function doorHeader(name) {
   return canvasTex(512, 64, (g, w, h) => {
-    g.fillStyle = '#26292e'; g.fillRect(0, 0, w, h);
-    g.fillStyle = LINE4; g.fillRect(0, h - 10, w, 10);
-    g.fillStyle = '#e9edf0'; g.font = `600 30px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#e2e3df'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#3b89a4'; g.fillRect(0, h - 5, w, 5);
+    g.fillStyle = '#263337'; g.font = `600 30px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(name, w / 2, 27);
   }, { clamp: true });
 }

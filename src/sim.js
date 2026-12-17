@@ -34,6 +34,7 @@ export class Run {
     this.due = (this.route.due || 180) + (this.restr ? 32 : 0);   // timetable seconds, with slack when a delay is coming
     // systems
     this.sys = {
+      supplySelection: 'DC', // Both directions of the Ichon–Dongjak route use DC.
       bat: !cold, key: !cold, pantoCmd: !cold, panto: cold ? 0 : 1, hscb: !cold, siv: cold ? 0 : 1, mr: cold ? 380 : 840, bc: cold ? 300 : 0,
       pb: cold, head: !cold, wiper: false, light: true, brakeTested: !cold, eb: false,
     };
@@ -74,6 +75,7 @@ export class Run {
     if (!y.bat) return '배터리가 꺼져 있어요';
     if (!y.key) return '운전실 키를 켜야 해요';
     if (y.panto < 1) return '판토그래프가 내려가 있어요';
+    if (y.supplySelection === 'AC') return '이촌–동작은 직류 구간입니다. 교직 선택기를 DC로 맞추세요';
     if (!y.hscb) return '주차단기가 차단돼 있어요';
     if (y.siv < 1) return '보조전원이 아직 기동 중이에요';
     if (!y.brakeTested) return '제동 시험을 먼저 해야 해요';
@@ -104,8 +106,10 @@ export class Run {
   setReverser(d) {
     d = clamp(Math.round(d), -1, 1);
     if (d === this.rev) return;
-    if (this.v > 0.05) { this.events('msg', '달리는 중에는 방향제어기를 바꿀 수 없어요'); return; }
+    if (this.v > 0) { this.events('msg', '완전히 정차한 뒤 방향제어기를 바꿔 주세요'); return; }
     if (!this.control) { this.events('msg', '운전실 키를 먼저 켜세요'); return; }
+    // Direction selection is a manual takeover; ATO assumes forward travel.
+    if (this.auto) this.setAuto(false);
     this.rev = d; this.events('rev');
   }
   // power-up switches. Each returns quietly when it changes nothing.
@@ -118,7 +122,19 @@ export class Run {
       case 'key': if (!need(y.bat, '배터리를 먼저 투입하세요')) return; if (y.key && !need(this.v === 0, '정차 중에만 끌 수 있어요')) return; y.key = !y.key; if (!y.key) { y.hscb = false; this.rev = 0; } break;
       case 'panup': if (!need(this.control, '배터리와 운전실 키를 먼저 켜세요')) return; y.pantoCmd = true; break;
       case 'pandn': y.pantoCmd = false; y.hscb = false; break;
-      case 'hscbon': if (!need(this.control, '운전실 키를 먼저 켜세요')) return; if (!need(y.panto >= 1, '판토그래프가 다 올라간 뒤에 투입하세요')) return; y.hscb = true; break;
+      case 'supply':
+        y.supplySelection = y.supplySelection === 'DC' ? 'AC' : 'DC';
+        y.hscb = false;
+        this.events('msg', y.supplySelection === 'AC'
+          ? 'AC 선택 · 이 구간의 전차선은 DC입니다'
+          : 'DC 선택 · 주차단기 차단 상태');
+        break;
+      case 'hscbon':
+        if (!need(this.control, '운전실 키를 먼저 켜세요')) return;
+        if (!need(y.panto >= 1, '판토그래프가 다 올라간 뒤에 투입하세요')) return;
+        if (!need(y.supplySelection === 'DC', '이 구간은 교직 선택기를 DC로 맞춰야 합니다')) return;
+        y.hscb = true;
+        break;
       case 'hscboff': y.hscb = false; break;
       case 'pbon': if (!need(this.control, '운전실 키를 먼저 켜세요')) return; y.pb = true; break;
       case 'pboff':
@@ -261,7 +277,7 @@ export class Run {
     const bGoal = 0.72;
     const envelope = Math.sqrt(Math.max(0, 2 * bGoal * (rem - 0.04)));
     if (v > limit + 0.4) this.overspeed += dt;
-    const fwd = this.dir > 0 || v === 0 && this.rev >= 0;
+    const fwd = (v > 0 ? this.dir : this.rev) > 0;
     if (this.auto && powered) {
       // ATO-like profile toward the due time, limited by the line speed and the braking curve.
       const remainingT = Math.max(8, this.due - this.time);

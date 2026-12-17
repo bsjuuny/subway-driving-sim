@@ -42,8 +42,8 @@ export function buildInfra(scene, R, T, tier, mods, terrain) {
   const mBallast = new THREE.MeshStandardMaterial({ ...photo(T.gravel, T.gravelN, 0.8, 1.33, 1.2), color: 0xd8d6d2, roughness: 0.95 });
   const mConc = new THREE.MeshStandardMaterial({ ...photo(T.concrete, T.concreteN, 0.4, 0.4, 0.8), color: 0xe4e0d8, roughness: 0.9 });
   const mDeck = new THREE.MeshStandardMaterial({ ...photo(T.concrete, T.concreteN, 0.4, 0.4, 0.8), color: 0xd2cec6, roughness: 0.88 });
-  const mSteel = new THREE.MeshStandardMaterial({ color: 0x2c69a8, roughness: 0.42, metalness: 0.35 });
-  const mGirder = new THREE.MeshStandardMaterial({ color: 0x2a5480, roughness: 0.55, metalness: 0.35 });
+  const mSteel = new THREE.MeshStandardMaterial({ color: 0x4c7589, roughness: 0.62, metalness: 0.3 });
+  const mGirder = new THREE.MeshStandardMaterial({ color: 0x435d6b, roughness: 0.68, metalness: 0.3 });
   const mWhite = new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.5, metalness: 0.2 });
   const mWalk = new THREE.MeshStandardMaterial({ ...photo(T.paving, T.pavingN, 0.55, 0.55, 0.8), color: 0xd6d0c8, roughness: 0.85 });
   const mDark = new THREE.MeshStandardMaterial({ color: 0x2a2b2d, roughness: 0.6, metalness: 0.5 });
@@ -307,26 +307,54 @@ export function makeFleet(G, carsGltf, counts, tier) {
     const n = counts[t] || 0; if (!n) continue;
     const parts = [];
     for (const role of ['body', 'detail', 'lights']) {
-      const o = carsGltf.scene.getObjectByName(`${t}_${role}`); if (!o) continue;
+      const o = (tier !== 'high' && carsGltf.scene.getObjectByName(`${t}_${role}_lod`)) || carsGltf.scene.getObjectByName(`${t}_${role}`); if (!o) continue;
       o.updateMatrixWorld(true);
       o.traverse((m) => {
         if (!m.isMesh) return;
         let mat = m.material;
         if (role === 'lights') { mat = mat.clone(); mat.emissiveIntensity = mat.name === 'carhead' ? 5 : 3.5; }
-        if (role === 'body') { mat = mat.clone(); mat.metalness = 0.45; mat.roughness = 0.32; mat.envMapIntensity = 1.0; }
+        if (role === 'body') {
+          mat = mat.clone(); mat.envMapIntensity = 0.55;
+          if (mat.name.startsWith('textured_')) {
+            // Tint paint only. The original instance colours must not recolour glass, rubber or lamps.
+            mat.onBeforeCompile = sh => {
+              sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTrafficLocal;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTrafficLocal=position;');
+              sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTrafficLocal;')
+                .replace('#include <color_fragment>', '')
+                .replace('#include <map_fragment>', `#include <map_fragment>
+                  vec3 originalPaint=diffuseColor.rgb;
+                  float paintMask=${t === 'bus' ? 'smoothstep(.05,.18,originalPaint.b-originalPaint.r)' : 'smoothstep(.18,.55,min(originalPaint.r,min(originalPaint.g,originalPaint.b)))'};
+                  #ifdef USE_INSTANCING_COLOR
+                    diffuseColor.rgb=mix(originalPaint,${t === 'bus' ? 'vec3(.65)' : 'originalPaint'}*vColor.rgb,paintMask);
+                  #endif
+                `)
+                .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+                  float tail=smoothstep(.10,.25,originalPaint.r-max(originalPaint.g,originalPaint.b))*step(vTrafficLocal.z,0.0);
+                  totalEmissiveRadiance+=originalPaint*tail*1.5;
+                `);
+            };
+            mat.customProgramCacheKey = () => 'trafficPBR-' + t;
+          } else { mat.metalness = 0.5; mat.roughness = 0.4; }
+        }
         const geo = m.geometry.clone(); geo.applyMatrix4(m.matrixWorld);
         const im = new THREE.InstancedMesh(geo, mat, n);
         im.frustumCulled = false; im.castShadow = role !== 'lights' && tier !== 'low'; im.receiveShadow = role === 'body';
-        im.userData.noReflect = ['cartyre', 'carhub', 'cartrim', 'carsign'].includes(m.material.name);   // too small to see in the river
+        im.userData.noReflect = m.material.name.startsWith('textured_') || ['cartyre', 'carhub', 'cartrim', 'carsign'].includes(m.material.name);   // too small to resolve in the river
         G.add(im); parts.push({ im, role });
       });
+    }
+    if (t === 'taxi') {
+      const signMat = new THREE.MeshStandardMaterial({color:0xe4e3d6,roughness:.55});
+      const signGeo = new THREE.BoxGeometry(.42,.14,.20);signGeo.translate(0,1.64,0);
+      const sign = new THREE.InstancedMesh(signGeo,signMat,n);sign.frustumCulled=false;G.add(sign);parts.push({im:sign,role:'detail'});
     }
     fleet[t] = { parts, n, used: 0 };
   }
   return fleet;
 }
 
-const BODY = { bus: [0x1f5fbf, 0x2f9a3e, 0x1f5fbf], taxi: [0xe98a3a, 0xd9d9d6, 0xe98a3a], truck: [0xe8e8e4, 0x2a4f8f, 0xd9d9d6] };
+const BODY = { bus: [0x385f85, 0x4c7656, 0x385f85], taxi: [0xc18552, 0xcbd0ce, 0xc18552], truck: [0xd0d4ce, 0x45617d, 0xbfc7c6] };
 const PAINT = [0xf0f0ee, 0x121314, 0xa8acb0, 0x4a4e54, 0x6d1414, 0x1c3150, 0xdedede, 0x2c2d30, 0x8a8d90, 0x3f4a3a];
 
 function buildTraffic(G, roads, tier, carsGltf) {

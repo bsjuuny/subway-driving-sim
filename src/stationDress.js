@@ -53,18 +53,21 @@ function posterAtlas(station) {
       if (station === '동작') { g.fillStyle = '#bdb092'; g.fillRect(xs[5] - 6, 70, 12, 70); g.font = `600 17px ${FONT}`; g.fillStyle = '#7a6d4b'; g.fillText('9호선', xs[5] + 12, 82); }
     } else {
       const [title, sub, b0, b1, acc, txt, motif] = ADS[ad];
-      const gr = g.createLinearGradient(0, 0, CW * 0.4, CH); gr.addColorStop(0, b0); gr.addColorStop(1, b1); g.fillStyle = gr; g.fillRect(0, 0, CW, CH);
-      g.fillStyle = acc; g.globalAlpha = 0.85;
+      g.fillStyle = '#e4e7df'; g.fillRect(0, 0, CW, CH);
+      g.fillStyle = b0; g.fillRect(CW - 148, 0, 148, CH);
+      g.fillStyle = acc; g.globalAlpha = 0.22;
       if (motif === 'waves') for (let k = 0; k < 4; k++) { g.beginPath(); g.lineWidth = 6; g.strokeStyle = acc; for (let t = 0; t <= CW; t += 8) g.lineTo(t, CH - 40 - k * 22 + Math.sin(t / 40 + k) * 9); g.stroke(); }
       if (motif === 'dots') for (let k = 0; k < 26; k++) { g.beginPath(); g.arc(300 + (k * 53) % 220, 30 + (k * 37) % 240, 6 + (k % 4) * 5, 0, Math.PI * 2); g.fill(); }
       if (motif === 'stripe') { g.fillRect(0, CH - 34, CW, 14); g.fillRect(0, CH - 14, CW, 6); }
       if (motif === 'circle') { g.globalAlpha = 0.35; g.beginPath(); g.arc(CW - 90, 110, 120, 0, Math.PI * 2); g.fill(); g.globalAlpha = 0.85; g.beginPath(); g.arc(CW - 90, 110, 46, 0, Math.PI * 2); g.fill(); }
       if (motif === 'grid') { g.globalAlpha = 0.25; for (let k = 0; k < 9; k++) g.fillRect(330 + (k % 3) * 56, 40 + Math.floor(k / 3) * 56, 44, 44); }
-      g.globalAlpha = 1; g.fillStyle = txt; g.textBaseline = 'top';
-      let fs = 50; g.font = `800 ${fs}px ${FONT}`; while (g.measureText(title).width > CW - 60 && fs > 26) { fs -= 2; g.font = `800 ${fs}px ${FONT}`; }
+      g.globalAlpha = 1; g.fillStyle = '#e4e7df'; g.fillRect(20, 58, CW - 40, 155);
+      g.fillStyle = '#213a40'; g.textBaseline = 'top';
+      let fs = 44; g.font = `700 ${fs}px ${FONT}`; while (g.measureText(title).width > CW - 60 && fs > 26) { fs -= 2; g.font = `700 ${fs}px ${FONT}`; }
       g.fillText(title, 30, 70);
       g.font = `500 21px ${FONT}`; g.globalAlpha = 0.92; g.fillText(sub, 32, 80 + fs + 14); g.globalAlpha = 1;
-      g.fillStyle = acc; g.fillRect(30, 50, 56, 6);
+      g.fillStyle = '#356570'; g.fillRect(30, 40, 38, 4);
+      g.font = `500 13px ${FONT}`;g.fillText('SEOUL / 일상 가까이',30,CH-35);
     }
     g.restore();
     cells.push([(i % cols) / cols, 1 - (Math.floor(i / cols) + 1) / rows, 1 / cols, 1 / rows]);
@@ -102,7 +105,7 @@ export function dressStation(G, path, u0, u1, L, o) {
   const n = Math.max(1, Math.round((u1 - u0) / L)), stretch = (u1 - u0) / (n * L);
   const M = new THREE.Matrix4(), R = new THREE.Matrix4();
   // --- colours of the station itself
-  const scheme = o.name === '이촌' ? { s_wall: 0xf3ead9, s_column: 0xcdb892 } : { s_wall: 0xe2e9ef, s_column: 0x9fb3c4 };
+  const scheme = o.name === '이촌' ? { s_wall: 0xf0f0e6, s_column: 0xb3bcb3 } : { s_wall: 0xe8eff0, s_column: 0x9bb4bd };
   const done = new Set();
   G.traverse((m) => { const mt = m.isMesh && m.material; const key = mt && Object.keys(scheme).find((k) => (mt.name || '').endsWith(k)); if (key && !done.has(mt)) { done.add(mt); mt.color.multiply(new THREE.Color(scheme[key])); } });
 
@@ -116,11 +119,11 @@ export function dressStation(G, path, u0, u1, L, o) {
       const q = new THREE.PlaneGeometry(2.3 * stretch, 1.33);
       const [cu, cv, cw, ch] = atlas.cells[(ci++ * 7 + (s > 0 ? 3 : 0)) % atlas.cells.length];
       const uv = q.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, cu + uv.getX(i) * cw, cv + uv.getY(i) * ch);
-      path.matrix(u, s * (WALL - 0.087), 2.7, M); M.multiply(R.makeRotationY(s > 0 ? -Math.PI / 2 : Math.PI / 2));
+      path.matrix(u, s * (WALL - 0.17), 2.7, M); M.multiply(R.makeRotationY(s > 0 ? -Math.PI / 2 : Math.PI / 2));
       q.applyMatrix4(M); quads.push(q);
     }
   }
-  const mPoster = indoorFlat(new THREE.MeshStandardMaterial({ map: atlas.tex, emissiveMap: atlas.tex, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.3 }), 0.1, 'poster');
+  const mPoster = indoorFlat(new THREE.MeshStandardMaterial({ map: atlas.tex, emissiveMap: atlas.tex, emissive: 0xffffff, emissiveIntensity: 0.32, roughness: 0.48 }), 0.1, 'poster');
   if (quads.length) G.add(new THREE.Mesh(mergeGeometries(quads), mPoster));
 
   // --- hanging signs over each platform: exits near the ends, transfer in between
@@ -148,7 +151,7 @@ export function dressStation(G, path, u0, u1, L, o) {
 
   // --- vending machines against the walls
   const vf = vendFront();
-  const mVend = indoorFlat(new THREE.MeshStandardMaterial({ color: 0xc8102e, roughness: 0.4, metalness: 0.2 }), 0.4, 'vend');
+  const mVend = indoorFlat(new THREE.MeshStandardMaterial({ color: 0x3b555c, roughness: 0.55, metalness: 0.25 }), 0.4, 'vend');
   const mVendF = indoorFlat(new THREE.MeshStandardMaterial({ map: vf, emissiveMap: vf, emissive: 0xffffff, emissiveIntensity: 0.6, roughness: 0.3 }), 0.1, 'vendF');
   for (const s of [-1, 1]) for (const f of [0.31, 0.71]) {
     if (o.elevated && s > 0) continue;

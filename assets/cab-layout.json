@@ -1,0 +1,828 @@
+{
+  "reference": "https://blog.naver.com/hyperlion08/221886930062",
+  "vehicle": "341032",
+  "revision": "cab-supply-7",
+  "controls": {
+    "ctl_mc": {
+      "label": "",
+      "title": "주간제어기 · EB / B7–B1 / N / P1–P4",
+      "help": "위로 밀면 제동, 아래로 당기면 역행",
+      "position": [
+        -0.34,
+        1.935,
+        8.63
+      ]
+    },
+    "ctl_rev": {
+      "label": "",
+      "title": "방향제어기 · F / N / R",
+      "help": "위로 끌면 전진, 아래로 끌면 후진 · 완전 정차 후 전환",
+      "position": [
+        -0.91,
+        1.94,
+        8.63
+      ]
+    },
+    "ctl_key": {
+      "label": "OFF     ON",
+      "title": "운전실 키 · OFF / ON",
+      "help": "기존 게임의 운전실 키 켜기·끄기",
+      "position": [
+        -0.58,
+        1.94,
+        8.84
+      ]
+    },
+    "btn_eb": {
+      "label": "",
+      "title": "압력계 패널의 적색 버튼",
+      "help": "게임 조작 · 비상제동 | 실차 명판 약자 확인할 수 없음",
+      "position": [
+        -0.13,
+        2.31,
+        9.1
+      ],
+      "face": true
+    },
+    "btn_dcs": {
+      "label": "DCS",
+      "title": "DCS · 출입문 닫힘",
+      "help": "기존 출입문 닫기 기능",
+      "action": "dclose",
+      "position": [
+        1.08,
+        1.94,
+        8.49
+      ]
+    },
+    "btn_rdos1": {
+      "label": "RDOS1",
+      "title": "RDOS1 · 우측 출입문 열림",
+      "help": "RDOS1·RDOS2를 함께 누르면 우측 문 열림 · J+K 또는 두 손가락 · 간편 조작 P",
+      "position": [
+        0.74,
+        1.94,
+        8.49
+      ],
+      "contact": 1
+    },
+    "btn_rdos2": {
+      "label": "RDOS2",
+      "title": "RDOS2 · 우측 출입문 열림",
+      "help": "RDOS1·RDOS2를 함께 누르면 우측 문 열림 · J+K 또는 두 손가락 · 간편 조작 P",
+      "position": [
+        0.57,
+        1.94,
+        8.49
+      ],
+      "contact": 2
+    },
+    "lamp_B": {
+      "label": "B",
+      "title": "B · 제동 단계 표시",
+      "position": [
+        -0.11,
+        2.13,
+        9.085
+      ],
+      "face": true
+    },
+    "lamp_N": {
+      "label": "N",
+      "title": "N · 중립 단계 표시",
+      "position": [
+        -0.11,
+        2.055,
+        9.065
+      ],
+      "face": true
+    },
+    "lamp_P": {
+      "label": "P",
+      "title": "P · 역행 단계 표시",
+      "position": [
+        -0.11,
+        1.98,
+        9.045
+      ],
+      "face": true
+    },
+    "btn_head": {
+      "label": "",
+      "title": "게임 조작 · 전조등",
+      "position": [
+        1.328,
+        2.23,
+        8.69
+      ],
+      "surface": "left",
+      "shape": "rocker",
+      "action": "head",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": "head",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_wiper": {
+      "label": "",
+      "title": "게임 조작 · 와이퍼",
+      "position": [
+        0.08,
+        1.94,
+        8.84
+      ],
+      "shape": "rocker",
+      "action": "wiper",
+      "help": "켜기·끄기 · 실차의 정확한 위치 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": "wiper",
+      "fidelity": "functional-reconstruction",
+      "source": "spec",
+      "placementEvidence": "spec-zone:11.4"
+    },
+    "btn_light": {
+      "label": "",
+      "title": "게임 조작 · 객실등",
+      "position": [
+        1.328,
+        2.23,
+        8.87
+      ],
+      "surface": "left",
+      "shape": "rocker",
+      "action": "light",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": "light",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_horn": {
+      "label": "",
+      "title": "게임 조작 · 기적",
+      "position": [
+        1.326,
+        2.1,
+        8.67
+      ],
+      "surface": "left",
+      "shape": "round",
+      "action": "horn",
+      "help": "누르는 동안 울림 · 실차 버튼 위치 확인할 수 없음",
+      "color": [
+        0.07,
+        0.36,
+        0.24
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": null,
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_buzzer": {
+      "label": "",
+      "title": "게임 조작 · 부저",
+      "position": [
+        1.326,
+        2.1,
+        8.745
+      ],
+      "surface": "left",
+      "shape": "round",
+      "action": "buzzer",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.4,
+        0.15
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": null,
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_cablight": {
+      "label": "",
+      "title": "게임 조작 · 운전실등",
+      "position": [
+        1.326,
+        2.1,
+        8.82
+      ],
+      "surface": "left",
+      "shape": "round",
+      "action": "cablight",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.07,
+        0.36,
+        0.24
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": "cablight",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_dopenL": {
+      "label": "",
+      "title": "게임 조작 · 좌문 열림",
+      "position": [
+        1.326,
+        2.1,
+        8.895
+      ],
+      "surface": "left",
+      "shape": "round",
+      "action": "dopenL",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.4,
+        0.15
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": null,
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_reopenL": {
+      "label": "",
+      "title": "게임 조작 · 좌 재개폐",
+      "position": [
+        1.326,
+        2.02,
+        8.7
+      ],
+      "surface": "left",
+      "shape": "round",
+      "action": "reopenL",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.07,
+        0.36,
+        0.24
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": null,
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_reopenR": {
+      "label": "",
+      "title": "게임 조작 · 우 재개폐",
+      "position": [
+        1.326,
+        2.02,
+        8.79
+      ],
+      "surface": "left",
+      "shape": "round",
+      "action": "reopenR",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.12,
+        0.11
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "state": null,
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_bcast": {
+      "label": "",
+      "title": "게임 조작 · 다음역 방송",
+      "position": [
+        0.62,
+        1.955,
+        8.69
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "bcast",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.4,
+        0.15
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_bcastClose": {
+      "label": "",
+      "title": "게임 조작 · 문닫힘 방송",
+      "position": [
+        0.695,
+        1.955,
+        8.69
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "bcastClose",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.4,
+        0.15
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_bcastArrive": {
+      "label": "",
+      "title": "게임 조작 · 도착 방송",
+      "position": [
+        0.77,
+        1.955,
+        8.69
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "bcastArrive",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.4,
+        0.15
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_bcastSafety": {
+      "label": "",
+      "title": "게임 조작 · 안전 방송",
+      "position": [
+        0.845,
+        1.955,
+        8.69
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "bcastSafety",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.4,
+        0.15
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_bcastStop": {
+      "label": "",
+      "title": "게임 조작 · 방송정지",
+      "position": [
+        0.9199999999999999,
+        1.955,
+        8.69
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "bcastStop",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.48,
+        0.4,
+        0.15
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_paDown": {
+      "label": "",
+      "title": "게임 조작 · 음량−",
+      "position": [
+        0.62,
+        1.955,
+        8.745
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "paDown",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.46,
+        0.49,
+        0.47
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_paUp": {
+      "label": "",
+      "title": "게임 조작 · 음량+",
+      "position": [
+        0.695,
+        1.955,
+        8.745
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "paUp",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.46,
+        0.49,
+        0.47
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_paRepeat": {
+      "label": "",
+      "title": "게임 조작 · 다시듣기",
+      "position": [
+        0.77,
+        1.955,
+        8.745
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "paRepeat",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.46,
+        0.49,
+        0.47
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_atcack": {
+      "label": "",
+      "title": "게임 조작 · 방송 문안 선택",
+      "position": [
+        0.845,
+        1.955,
+        8.745
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "paSelect",
+      "help": "다음역 → 문닫힘 → 도착 → 안전 · 실차 키 배정 확인할 수 없음",
+      "color": [
+        0.46,
+        0.49,
+        0.47
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_radioHelp": {
+      "label": "",
+      "title": "게임 조작 · 선택 방송 재생",
+      "position": [
+        0.9199999999999999,
+        1.955,
+        8.745
+      ],
+      "shape": "radio",
+      "labelWidth": 0.072,
+      "labelHeight": 0.018,
+      "action": "paPlay",
+      "help": "실차 키 배정 확인할 수 없음",
+      "color": [
+        0.46,
+        0.49,
+        0.47
+      ],
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "pa"
+    },
+    "btn_spare0": {
+      "label": "",
+      "title": "SPARE · 예비 버튼",
+      "position": [
+        1.25,
+        1.94,
+        8.49
+      ],
+      "shape": "round",
+      "help": "예비 버튼 · 연결된 운전 기능 없음",
+      "action": "spare"
+    },
+    "btn_spare1": {
+      "label": "",
+      "title": "SPARE · 예비 버튼",
+      "position": [
+        0.91,
+        1.94,
+        8.49
+      ],
+      "shape": "round",
+      "help": "예비 버튼 · 연결된 운전 기능 없음",
+      "action": "spare"
+    },
+    "ctl_selector0": {
+      "label": "",
+      "title": "교직절환 선택기 · AC / DC",
+      "position": [
+        1.25,
+        2.315,
+        9.11
+      ],
+      "shape": "selector",
+      "face": true,
+      "help": "클릭하여 교류·직류 선택 · 실차 세부 회로 확인할 수 없음",
+      "action": "supply",
+      "placementEvidence": "341032 사진 판독 기록의 상단 왼쪽 AC/DC 명판",
+      "fidelity": "위치와 명판은 기존 사진 판독, 전기 연동은 게임의 단일 차단기로 단순화",
+      "source": "https://railway.or.kr/Papers_Conference/201611/pdf/KSR2016A014.pdf"
+    },
+    "ctl_selector1": {
+      "label": "",
+      "title": "상단 가운데 선택기",
+      "position": [
+        1.05,
+        2.315,
+        9.11
+      ],
+      "shape": "selector",
+      "face": true,
+      "help": "명칭과 기능 확인할 수 없음",
+      "action": "unverified"
+    },
+    "ctl_selector2": {
+      "label": "",
+      "title": "MANUAL/TCM 선택기",
+      "position": [
+        0.85,
+        2.315,
+        9.11
+      ],
+      "shape": "selector",
+      "face": true,
+      "help": "실차 기능 확인할 수 없음",
+      "action": "unverified"
+    },
+    "btn_atc_4": {
+      "label": "",
+      "title": "게임 조작 · 화면 · ATC 확인",
+      "position": [
+        0.035499999999999976,
+        2.0149999999999997,
+        9.075
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": 0,
+      "action": "atcack",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_atc_3": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 제동",
+      "position": [
+        0.035499999999999976,
+        2.0729999999999995,
+        9.075
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": 0,
+      "action": "screen:atc:3",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_atc_2": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 전원",
+      "position": [
+        0.035499999999999976,
+        2.131,
+        9.075
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": 0,
+      "action": "screen:atc:2",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_atc_1": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 출입문",
+      "position": [
+        0.035499999999999976,
+        2.1889999999999996,
+        9.075
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": 0,
+      "action": "screen:atc:1",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_atc_0": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 속도",
+      "position": [
+        0.035499999999999976,
+        2.247,
+        9.075
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": 0,
+      "action": "screen:atc:0",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_tcms_4": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 정보",
+      "position": [
+        -1.154714779366422,
+        2.0149999999999997,
+        8.866452866603003
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": -18,
+      "action": "screen:tcms:4",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_tcms_3": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 제동",
+      "position": [
+        -1.154714779366422,
+        2.0729999999999995,
+        8.866452866603003
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": -18,
+      "action": "screen:tcms:3",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_tcms_2": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 전원",
+      "position": [
+        -1.154714779366422,
+        2.131,
+        8.866452866603003
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": -18,
+      "action": "screen:tcms:2",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_tcms_1": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 출입문",
+      "position": [
+        -1.154714779366422,
+        2.1889999999999996,
+        8.866452866603003
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": -18,
+      "action": "screen:tcms:1",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    },
+    "btn_tcms_0": {
+      "label": "",
+      "title": "게임 조작 · 화면 · 종합",
+      "position": [
+        -1.154714779366422,
+        2.247,
+        8.866452866603003
+      ],
+      "shape": "softkey",
+      "face": true,
+      "yaw": -18,
+      "action": "screen:tcms:0",
+      "help": "실차 키 배정 확인할 수 없음",
+      "evidence": "physical form based on prior photo audit; legend and function unverified",
+      "fidelity": "functional-reconstruction",
+      "source": "spec"
+    }
+  },
+  "annunciators": [
+    {
+      "label": "ACV",
+      "color": "amber",
+      "read": "confirmed"
+    },
+    {
+      "label": "DCV",
+      "color": "amber",
+      "read": "confirmed"
+    },
+    {
+      "label": "POWER",
+      "color": "amber",
+      "read": "confirmed"
+    },
+    {
+      "label": "",
+      "color": "red",
+      "read": "occluded"
+    },
+    {
+      "label": "",
+      "color": "red",
+      "read": "occluded"
+    },
+    {
+      "label": "",
+      "color": "red",
+      "read": "unreadable"
+    },
+    {
+      "label": "OIL FAULT",
+      "color": "red",
+      "read": "confirmed"
+    },
+    {
+      "label": "",
+      "color": "red",
+      "read": "unreadable"
+    },
+    {
+      "label": "",
+      "color": "red",
+      "read": "unreadable"
+    },
+    {
+      "label": "DOOR",
+      "color": "amber",
+      "read": "confirmed"
+    },
+    {
+      "label": "",
+      "color": "red",
+      "read": "occluded"
+    },
+    {
+      "label": "",
+      "color": "green",
+      "read": "occluded"
+    },
+    {
+      "label": "SIV",
+      "color": "amber",
+      "read": "confirmed"
+    },
+    {
+      "label": "SPARE",
+      "color": "amber",
+      "read": "confirmed"
+    }
+  ],
+  "fidelity": "Device positions follow the earlier photo reconstruction. Auxiliary key assignments and screen firmware are functional reconstructions, not verified 341032 wiring.",
+  "sources": {
+    "pa": "https://www2.humetro.busan.kr/homepage/dictionary/page/dictionary_search02.do",
+    "spec": "https://www.scribd.com/document/917269000/첨부8-Krcs-19002-01-인버터제어-전동차-Acdc겸용",
+    "design": "https://bien.ltd/bien2025.pdf"
+  }
+}

@@ -1,14 +1,17 @@
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { PASSENGER_MODELS } from './passengerModels.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { newFrame } from './util.js';
+import { stationFinish } from './appearance.js';
 
 // ---------------------------------------------------------------- loading
 export async function loadAssets(base, onProgress) {
   const cfg = window.__ASSETS || { model: 'gltf.json', v: '', sizes: {} };
   const m = cfg.model;
-  const files = [`train.${m}`, `cars.${m}`, `mod_tunnel.${m}`, `mod_ichon.${m}`, `mod_dongjak.${m}`, 'lm_tunnel.jpg', 'lm_ichon.jpg', 'lm_dongjak.jpg', 'lm_tunnel.json', 'lm_ichon.json', 'lm_dongjak.json', 'city.json', 'terrain.png', 'ground.jpg',
+  const files = [...PASSENGER_MODELS.map(n => `${n}.${m}`), `train.${m}`, `cars.${m}`, `mod_tunnel.${m}`, `mod_ichon.${m}`, `mod_dongjak.${m}`, 'lm_tunnel.jpg', 'lm_ichon.jpg', 'lm_dongjak.jpg', 'lm_tunnel.json', 'lm_ichon.json', 'lm_dongjak.json', 'city.json', 'terrain.png', 'ground.jpg',
     // Poly Haven CC0 photo textures (polyhaven.com)
-    'ph_concrete.jpg', 'ph_concrete_n.jpg', 'ph_ballast.jpg', 'ph_ballast_n.jpg', 'ph_asphalt.jpg', 'ph_asphalt_n.jpg', 'ph_paving.jpg', 'ph_paving_n.jpg', 'ph_grass_detail.jpg', 'ph_brick.jpg', 'ph_plaster.jpg'];
+    'tree_leaves_diff.jpg', 'tree_leaves_alpha.jpg', 'tree_diff.jpg', 'tree_nor_gl.jpg', 'ph_concrete.jpg', 'ph_concrete_n.jpg', 'ph_ballast.jpg', 'ph_ballast_n.jpg', 'ph_asphalt.jpg', 'ph_asphalt_n.jpg', 'ph_paving.jpg', 'ph_paving_n.jpg', 'ph_grass_detail.jpg', 'ph_brick.jpg', 'ph_plaster.jpg'];
   const size = (f) => cfg.sizes[f] || 200000;
   const total = files.reduce((a, f) => a + size(f), 0);
   const got = new Map();
@@ -24,7 +27,7 @@ export async function loadAssets(base, onProgress) {
     got.set(f, size(f)); report();
     return out.buffer;
   };
-  const gl = new GLTFLoader(), tl = new THREE.TextureLoader(), dec = new TextDecoder();
+  const gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), tl = new THREE.TextureLoader(), dec = new TextDecoder();
   const get = async (f) => {
     const b = await bytes(f);
     if (f.endsWith('.glb')) return gl.parseAsync(b, '');
@@ -133,7 +136,7 @@ export function bakedMaterial(src, lm, intensity, detail, key) {
   if (detail && !(src.emissiveIntensity > 0 && src.emissive.getHex() !== 0)) m.map = detail;
   m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', litChunk()); };
   m.customProgramCacheKey = () => 'baked' + key;
-  return m;
+  return stationFinish(m);
 }
 
 export function prepLightmap(tex) {

@@ -3,7 +3,8 @@
 export class Sound {
   constructor() { this.ctx = null; this.on = true; this.vol = 0.8; }
   start() {
-    if (this.ctx) { this.ctx.resume?.(); return; }
+    if (this.ctx?.state === 'closed') { this.ctx=null;this.hornVoice=null;this.comp=null;this.rainG=null; }
+    if (this.ctx) { if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     const c = this.ctx = new AC();
     this.master = c.createGain(); this.master.gain.value = this.on ? this.vol : 0; this.master.connect(c.destination);
@@ -34,7 +35,7 @@ export class Sound {
     this.pass = c.createGain(); this.pass.gain.value = 0; const pf = c.createBiquadFilter(); pf.type = 'lowpass'; pf.frequency.value = 1400;
     noise().connect(pf); pf.connect(this.pass); this.pass.connect(this.master);
   }
-  setOn(on) { this.on = on; if (this.master) this.master.gain.setTargetAtTime(on ? this.vol : 0, this.ctx.currentTime, 0.05); }
+  setOn(on) { this.on = on; if (on) this.start(); else this.stopHorn(); if (this.master) this.master.gain.setTargetAtTime(on ? this.vol : 0, this.ctx.currentTime, 0.05); }
   update(st) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, k = 0.08, v = st.v;
@@ -99,9 +100,23 @@ export class Sound {
   psd(open) { if (!this.ctx) return; const t = this.ctx.currentTime + 0.5; for (let i = 0; i < 3; i++) this.tone(open ? 880 : 660, t + i * 0.36, 0.18, 0.035, 'sine'); }
   buzzer() { if (!this.ctx) return; const t = this.ctx.currentTime; for (const d of [0, 0.38]) this.tone(440, t + d, 0.26, 0.06, 'square'); }
   horn() {
-    if (!this.ctx) return; const t = this.ctx.currentTime;
-    const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1500; f.connect(this.bus);
-    for (const fr of [349, 440, 523]) this.tone(fr, t, 0.9, 0.05, 'sawtooth', f);
+    this.startHorn(); clearTimeout(this.hornTimer); this.hornTimer=setTimeout(()=>this.stopHorn(),900);
+  }
+  startHorn() {
+    this.start(); clearTimeout(this.hornTimer);
+    if (!this.ctx || !this.on || this.hornVoice) return;
+    const c=this.ctx,t=c.currentTime,f=c.createBiquadFilter(),g=c.createGain();
+    f.type='lowpass';f.frequency.value=1800;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.22,t+.035);
+    f.connect(g);g.connect(this.master);
+    // Synthesized warning horn; no claim of a recording of the reference vehicle.
+    const os=[349,440,523].map(fr=>{const o=c.createOscillator();o.type='sawtooth';o.frequency.value=fr;o.connect(f);o.start(t);return o});
+    this.hornVoice={os,g,f,started:t};
+  }
+  stopHorn() {
+    clearTimeout(this.hornTimer);const voice=this.hornVoice;if(!voice)return;this.hornVoice=null;
+    const t=Math.max(this.ctx.currentTime,voice.started+.18);voice.g.gain.cancelScheduledValues(t);voice.g.gain.setTargetAtTime(0,t,.025);
+    for(const o of voice.os)o.stop(t+.15);
+    voice.os[0].onended=()=>{for(const o of voice.os)o.disconnect();voice.f.disconnect();voice.g.disconnect();};
   }
   rain(level) {
     if (!this.ctx) return;

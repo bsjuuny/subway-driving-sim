@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import cabLayout from '../assets/cab-layout.json';
+import { DoorButtons } from './doorButtons.js';
+import { Announcements } from './announcements.js';
+import announcementClips from '../assets/announcements.json';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -111,7 +115,7 @@ async function main() {
   buildMountains(scene);
   await frame(); progress(0.3, '강변 도시 짓는 중');
   const cityW = buildCity(scene, city, terrain, q.density, T);
-  buildTrees(scene, city, tier);
+  buildTrees(scene, city, tier, A);
   const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), makeFleet, tier);
   const outdoor = scene.children.slice(outdoorFrom).filter((o) => !o.isLight);
   // the river's mirror pass redraws the scene: leave out small things that barely show in it (trees, people, rain).
@@ -158,12 +162,12 @@ async function main() {
   const own = buildTrain(scene, kit, { dest: '오이도', tier });
   const opp = buildTrain(scene, kit, { dest: '진접', tier });
   opp.group.visible = false;
-  const cab = buildCab(kit); scene.add(cab.group);
+  const cab = buildCab(kit, renderer.capabilities.getMaxAnisotropy()); scene.add(cab.group);
   const head = new THREE.SpotLight(0xfff4e0, 0, 260, 0.34, 0.75, 1.5); scene.add(head, head.target);
   const rain = buildRain(scene, tier);
   const drops = buildDroplets(cab.group, tier);
   let wind = makeWind(0);
-  const pax = buildPassengers(scene, path, tier);
+  const pax = buildPassengers(scene, path, tier, A);
   // time of day and weather
   let ENV = { time: 'dusk', rain: false, P: PRESETS.dusk, envBase: scene.environmentIntensity };
   const applyEnv = (time, wet) => {
@@ -197,6 +201,8 @@ async function main() {
 
   // ------------------------------------------------------------ simulation
   const sound = new Sound();
+  const pa = new Announcements();
+  const cabAux = { light:true, paSelection:0 };
   const toast = (t) => { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 3200); };
   const run = new Run(R, (e, x) => {
     if (e === 'joint') { shake.joint = 1; sound.joint(run.v); }
@@ -250,10 +256,43 @@ async function main() {
 
   // ------------------------------------------------------------ views
   const view = { mode: 'cab', yaw: 0, pitch: -0.03, fov: 68, orbit: 0.55, dist: 46 };
+  const baseEyeHeight = cab.eye.y;
+  const seatKey = 'l4.seatHeightCm';
+  let seatOffset = 0;
+  function setSeat(cm, save = true) {
+    seatOffset = Number.isFinite(cm) ? clamp(Math.round(cm / 5) * 5, -20, 30) : 0;
+    cab.eye.y = baseEyeHeight + seatOffset / 100;
+    $('seatValue').value = (seatOffset > 0 ? '+' : '') + seatOffset + ' cm';
+    $('seatUp').disabled = seatOffset === 30;
+    $('seatDown').disabled = seatOffset === -20;
+    if (save) store.set(seatKey, String(seatOffset));
+  }
+  setSeat(Number(store.get(seatKey)), false);
+  $('seatUp').onclick = () => setSeat(seatOffset + 5);
+  $('seatDown').onclick = () => setSeat(seatOffset - 5);
+  $('seatReset').onclick = () => setSeat(0);
+  let detail = null;
+  function closeDetail() {
+    detail = null;
+    $('displayDetail').hidden = true;
+  }
   const shake = { joint: 0, t: 0 };
   const views = ['cab', 'front', 'chase'];
   const viewName = { cab: '운전실', front: '전면', chase: '외부' };
-  const setView = (m) => { view.mode = m; view.yaw = m === 'chase' ? 0 : 0; $('btnView').textContent = '시점 · ' + viewName[m]; cab.group.visible = m === 'cab'; };
+  const rdos = new DoorButtons(() => act('dopenR'), (a, b) => { cab.hold('btn_rdos1', a); cab.hold('btn_rdos2', b); });
+  const rdosPointers = new Set();
+  const resetRdos = () => { rdos.reset(); rdosPointers.clear(); };
+  const hornSources = new Set(), hornPointers = new Set();
+  const hornDown = source => { hornSources.add(source); cab.hold('btn_horn',true); sound.startHorn(); };
+  const hornUp = source => { hornSources.delete(source); if(!hornSources.size){cab.hold('btn_horn',false);sound.stopHorn();} };
+  const resetHorn = () => { hornSources.clear();hornPointers.clear();cab.hold('btn_horn',false);sound.stopHorn(); };
+  const setView = (m) => {
+    resetRdos(); resetHorn(); closeDetail();
+    view.mode = m; view.yaw = 0;
+    $('btnView').textContent = '시점 · ' + viewName[m];
+    cab.group.visible = m === 'cab';
+    $('cabViewSettings').disabled = m !== 'cab';
+  };
   window.addEventListener('resize', resize);
   setView('cab'); resize();
 
@@ -261,12 +300,22 @@ async function main() {
   let drag = null, ctlDrag = null;
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
-    const c = pick(e);
-    if (c) { e.preventDefault(); ctlDrag = { name: c, y: e.clientY, moved: false, notch: run.auto ? run.notch : run.request, rev: run.rev, touch: e.pointerType !== 'mouse' }; showTip(c, e); return; }
+    const hit = pickHit(e), c = hit?.object.userData.ctl;
+    if(c==='btn_horn') { e.preventDefault();hornPointers.add(e.pointerId);hornDown('cab:'+e.pointerId);showTip(c,e);return; }
+    if (c === 'btn_dcs') { e.preventDefault(); ctlDrag = drag = null; clickCtl(c); showTip(c, e); return; }
+    if (c === 'btn_rdos1' || c === 'btn_rdos2') {
+      e.preventDefault(); rdosPointers.add(e.pointerId); rdos.down('pointer:' + e.pointerId, c === 'btn_rdos1' ? 1 : 2); showTip(c, e);
+      if (!rdos.both) toast('RDOS1·RDOS2를 함께 누르세요 · J+K 또는 두 손가락 · 간편 열림 P');
+      return;
+    }
+    if (rdosPointers.size || ctlDrag) return;
+    if (c) { e.preventDefault(); ctlDrag = { name: c, pointer:e.pointerId, uv:hit.uv?.clone(), y: e.clientY, moved: false, notch: run.auto ? run.notch : run.request, rev: run.rev, touch: e.pointerType !== 'mouse' }; showTip(c, e); return; }
     drag = { x: e.clientX, y: e.clientY, yaw: view.yaw, pitch: view.pitch };
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (rdosPointers.has(e.pointerId)||hornPointers.has(e.pointerId)) return;
     if (ctlDrag) {
+      if(ctlDrag.pointer!==e.pointerId)return;
       const dy = e.clientY - ctlDrag.y;
       if (Math.abs(dy) > 6) ctlDrag.moved = true;
       if (!ctlDrag.moved) return;
@@ -287,26 +336,49 @@ async function main() {
     }
     const k = 2.6 / Math.max(window.innerWidth, 600);
     view.yaw = drag.yaw - (e.clientX - drag.x) * k * (view.mode === 'chase' ? 1.6 : 1);
-    view.pitch = clamp(drag.pitch - (e.clientY - drag.y) * k, -0.6, 0.5);
+    view.pitch = clamp(drag.pitch - (e.clientY - drag.y) * k, view.mode === 'cab' ? -1.15 : -0.6, 0.5);
     if (view.mode === 'cab') view.yaw = clamp(view.yaw, -1.75, 1.75);
   });
-  const endDrag = () => {
-    if (ctlDrag) { if (!ctlDrag.moved) clickCtl(ctlDrag.name); const t = ctlDrag.touch; ctlDrag = null; clearTimeout(endDrag.t); endDrag.t = setTimeout(hideTip, t ? 1400 : 600); }
+  const endDrag = (e) => {
+    if(hornPointers.delete(e.pointerId)){hornUp('cab:'+e.pointerId);return;}
+    if (rdosPointers.delete(e.pointerId)) { rdos.up('pointer:' + e.pointerId); return; }
+    if (ctlDrag) { if(ctlDrag.pointer!==e.pointerId)return; if (!ctlDrag.moved && e.type === 'pointerup') clickCtl(ctlDrag.name,ctlDrag.uv); const t = ctlDrag.touch; ctlDrag = null; clearTimeout(endDrag.t); endDrag.t = setTimeout(hideTip, t ? 1400 : 600); }
     drag = null;
   };
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('lostpointercapture', e => { if (rdosPointers.delete(e.pointerId)) rdos.up('pointer:' + e.pointerId);if(hornPointers.delete(e.pointerId))hornUp('cab:'+e.pointerId);if(ctlDrag?.pointer===e.pointerId)ctlDrag=null; });
+  window.addEventListener('keyup', e => { if (e.code === 'KeyJ' || e.code === 'KeyK') rdos.up(e.code); });
+  window.addEventListener('blur', () => { resetRdos(); resetHorn(); ctlDrag = drag = null; });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { resetRdos(); resetHorn(); ctlDrag = drag = null; } });
+  // Audio contexts may be suspended after tab/background transitions.
+  const wakeAudio = () => { if (started && sound.on) sound.start(); };
+  window.addEventListener('pointerdown', wakeAudio, { capture:true });
+  window.addEventListener('keydown', wakeAudio, { capture:true });
+  window.addEventListener('keyup', e => { if(e.code==='KeyF') hornUp('key:F'); });
   canvas.addEventListener('pointerleave', () => { if (!ctlDrag) hideTip(); });
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (view.mode === 'chase') view.dist = clamp(view.dist * (e.deltaY > 0 ? 1.1 : 0.9), 18, 160); else { view.fov = clamp(view.fov + (e.deltaY > 0 ? 3 : -3), 40, 90); } }, { passive: false });
 
   const rates = [1, 2, 4];
   const setRate = (r) => { run.rate = r; $('btnRate').textContent = r + '×'; };
-  const toggleAuto = () => { run.setAuto(!run.auto); if (run.auto && run.state === 'ready') run.depart(); syncMode(); };
+  const toggleAuto = () => { run.setAuto(!run.auto); syncMode(); };
   const syncMode = () => { $('btnAuto').textContent = run.auto ? '자동 운전 중 · 끄기' : '직접 운전 중 · 자동'; $('btnAuto').classList.toggle('on', run.auto); document.body.classList.toggle('auto', run.auto); };
   const nextView = () => setView(views[(views.indexOf(view.mode) + 1) % views.length]);
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
     const k = e.code;
     if (!started) { if (k === 'Enter' || k === 'Space') { begin(true); e.preventDefault(); } return; }
+    if (e.target.closest('#cabViewSettings button, #detailClose') && (k === 'Space' || k === 'Enter')) return;
+    if (view.mode === 'cab' && (k === 'PageUp' || k === 'PageDown')) {
+      setSeat(seatOffset + (k === 'PageUp' ? 5 : -5));
+      if ($('menu').hidden) toast('운전석 높이 ' + $('seatValue').value);
+      e.preventDefault(); return;
+    }
+    if (view.mode === 'cab' && (k === 'Digit4' || k === 'Digit5')) {
+      if (!e.repeat) toggleDetail(k === 'Digit4' ? 'atc' : 'tcms');
+      e.preventDefault(); return;
+    }
+    if (k === 'KeyJ' || k === 'KeyK') { if (!e.repeat && view.mode === 'cab' && $('menu').hidden && $('cabPanel').hidden) rdos.down(k, k === 'KeyJ' ? 1 : 2); e.preventDefault(); return; }
+    if (k === 'KeyI') { if (!e.repeat) act('wiper'); e.preventDefault(); return; }
     if (e.repeat && ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown', 'KeyF'].includes(k)) { e.preventDefault(); return; }   // one notch per press
     if (k === 'KeyW' || k === 'ArrowUp') run.step(1);
     else if (k === 'KeyS' || k === 'ArrowDown') run.step(-1);
@@ -316,7 +388,7 @@ async function main() {
     else if (k === 'KeyQ') act('dopenL');
     else if (k === 'KeyX') act('dclose');
     else if (k === 'KeyU') act('reopenR');
-    else if (k === 'KeyF') act('horn');
+    else if (k === 'KeyF') { if(!e.repeat)hornDown('key:F'); }
     else if (k === 'Digit1') act('rev-1');
     else if (k === 'Digit2') act('rev0');
     else if (k === 'Digit3') act('rev1');
@@ -328,7 +400,7 @@ async function main() {
     else if (k === 'KeyM') toggleSound();
     else if (k === 'KeyH') document.body.classList.toggle('clean');
     else if (k === 'KeyR') restart();
-    else if (k === 'Escape') { if (!$('cabPanel').hidden) togglePanel(false); else toggleMenu(); }
+    else if (k === 'Escape') { if (detail) closeDetail(); else if (!$('cabPanel').hidden) togglePanel(false); else toggleMenu(); }
     else return;
     syncMode(); e.preventDefault();
   });
@@ -343,8 +415,21 @@ async function main() {
   let atcAck = 0;
   const act = (name) => {
     if (!started) return;
+    if (['dcloseL', 'dcloseR', 'dclose', 'key', 'batoff'].includes(name)) resetRdos();
+    if (name === 'batoff') pa.stop();
+    if (name.startsWith('screen:')) { const [,display,page]=name.split(':'); cab.setPage(display,+page); sound.click(); return; }
     sound.click();
     switch (name) {
+      case 'spare': toast('SPARE · 예비 버튼입니다'); break;
+      case 'unverified': toast('실차 기능 확인할 수 없음'); break;
+      case 'cablight': cabAux.light=!cabAux.light; toast('운전실 조명 '+(cabAux.light?'켜짐':'꺼짐')); break;
+      case 'auto_game': toggleAuto(); break;
+      case 'paDown': case 'paUp': toast('방송 음량 '+Math.round(pa.changeVolume(name==='paUp'?.1:-.1)*100)+'%'); break;
+      case 'paSelect': cabAux.paSelection=(cabAux.paSelection+1)%4; toast('방송 선택: '+['다음역','문닫힘','도착','안전'][cabAux.paSelection]); break;
+      case 'paPlay': announce(['bcast','bcastClose','bcastArrive','bcastSafety'][cabAux.paSelection]); break;
+      case 'bcastStop': pa.stop(); toast('방송 정지'); break;
+      case 'radioHelp': toast('방송: 다음역·문닫힘·도착·안전 / 정지·음량·다시듣기 · 합성 음성'); break;
+      case 'bcastClose': case 'bcastArrive': case 'bcastSafety': case 'paRepeat': announce(name); break;
       case 'dopenL': run.openDoors('L'); break;
       case 'dopenR': run.openDoors('R'); break;
       case 'dcloseL': case 'dcloseR': case 'dclose': run.closeDoors(); break;
@@ -353,7 +438,7 @@ async function main() {
       case 'horn': sound.horn(); break;
       case 'eb': if (run.sys.eb) run.command(-7); else run.command(-8); break;
       case 'atcack': atcAck = 6; toast('ATC 경보 확인'); break;
-      case 'bcast': sound.chime(); toast(run.state === 'run' ? `안내방송: 다음 역은 ${D.to}역입니다` : '안내방송: 출입문 닫습니다'); break;
+      case 'bcast': announce('bcast'); break;
       case 'buzzer': sound.buzzer(); break;
       case 'ato1': case 'ato2': if (!run.auto) { run.setAuto(true); toast('ATO 운전 — 열차가 스스로 달리고 세워요 (A 키로 끄기)'); } else toast('이미 ATO 운전 중이에요'); break;
       case 'rev-1': run.setReverser(-1); break;
@@ -363,54 +448,101 @@ async function main() {
     }
     syncMode(); syncPanel();
   };
-  const togglePanel = (force) => { const p = $('cabPanel'); p.hidden = force === undefined ? !p.hidden : !force; $('btnPanel').classList.toggle('on', !p.hidden); syncPanel(); };
+  const announce = (kind) => {
+    if (!run.sys.bat) { toast('방송 전원을 켜려면 배터리를 투입하세요'); return; }
+    const station=D.to==='동작'?'dongjak':'ichon';
+    const selected=announcementClips[({bcast:'next-'+station,bcastClose:'close',bcastArrive:'arrive-'+station,bcastSafety:'safety'})[kind]||'next-'+station];
+    const message=kind==='paRepeat'?(pa.last||selected.text):selected.text;
+    const clip=kind==='paRepeat'?(pa.lastClip||selected.file):selected.file;
+    sound.chime(); toast('안내방송: '+message);
+    pa.play(message,sound.on,()=>toast('음성 재생을 사용할 수 없어 안내문으로 표시합니다: '+message),clip);
+  };
+  const togglePanel = (force) => { resetRdos(); resetHorn(); const p = $('cabPanel'); p.hidden = force === undefined ? !p.hidden : !force; if (!p.hidden) closeDetail(); $('btnPanel').classList.toggle('on', !p.hidden); cab.setAuxVisible(!p.hidden); syncPanel(); };
   $('btnPanel').onclick = () => togglePanel();
   $('cabPanelClose').onclick = () => togglePanel(false);
   for (const b of $('cabPanel').querySelectorAll('button[data-act]')) b.onclick = (e) => { e.preventDefault(); act(b.dataset.act); };
+  for (const b of [$('dHorn'), ...$('cabPanel').querySelectorAll('[data-act="horn"]')]) {
+    b.addEventListener('pointerdown',e=>{if(!started)return;e.preventDefault();b.setPointerCapture(e.pointerId);hornDown('ui:'+e.pointerId);});
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(event,e=>hornUp('ui:'+e.pointerId));
+    b.addEventListener('keydown',e=>{if(['Space','Enter'].includes(e.code)){e.preventDefault();if(!e.repeat&&started)hornDown('button:'+e.code);}});
+    b.addEventListener('keyup',e=>{if(['Space','Enter'].includes(e.code)){e.preventDefault();hornUp('button:'+e.code);}});
+    b.onclick=e=>{e.preventDefault();if(e.detail===0&&started)sound.horn();};
+  }
   const syncPanel = () => {
     const y = run.sys;
-    const on = { baton: y.bat, key: y.key, panup: y.pantoCmd, hscbon: y.hscb, pbon: y.pb, brktest: y.brakeTested, head: y.head, wiper: y.wiper, light: y.light, eb: y.eb, 'rev-1': run.rev === -1, rev0: run.rev === 0, rev1: run.rev === 1 };
+    const on = { baton: y.bat, key: y.key, panup: y.pantoCmd, hscbon: y.hscb, pbon: y.pb, brktest: y.brakeTested, head: y.head, wiper: y.wiper, light: y.light, cablight: cabAux.light, eb: y.eb, ato1: run.auto, 'rev-1': run.rev === -1, rev0: run.rev === 0, rev1: run.rev === 1 };
     for (const b of $('cabPanel').querySelectorAll('button[data-act]')) b.classList.toggle('on', !!on[b.dataset.act]);
+    $('btnWiper').classList.toggle('on', y.wiper); $('btnWiper').setAttribute('aria-pressed', String(y.wiper)); $('btnWiper').textContent = y.wiper ? '와이퍼 켜짐' : '와이퍼 꺼짐';
   };
   $('dOpenL').onclick = press(() => act('dopenL'));
   $('dOpenR').onclick = press(() => act('dopenR'));
   $('dClose').onclick = press(() => act('dclose'));
-  $('dHorn').onclick = press(() => act('horn'));
+  $('btnWiper').onclick = press(() => act('wiper'));
   const LABEL = {
     ctl_mc: ['주간제어기 (원핸들)', '아래로 끌면 역행 P, 위로 밀면 제동 B · 끝까지 밀면 비상'], ctl_rev: ['방향제어기', '위로 끌면 전진, 아래로 끌면 후진 · 누르면 중립↔전진'],
     ctl_key: ['운전실 키', '누르면 켜고 끄기'], btn_horn: ['기적'], btn_pbon: ['주차제동 체결'], btn_pboff: ['주차제동 완해', '주공기 500 kPa 이상'],
-    btn_ato1: ['ATO 출발', '누르면 자동 운전(ATO)으로 바뀌어요'], btn_ato2: ['ATO 출발', '누르면 자동 운전(ATO)으로 바뀌어요'], scr_cctv: ['승강장 CCTV', '역에 서 있을 때 승강장 출입문 쪽을 보여 줘요'],
+    scr_cctv: ['게임 보조 CCTV', '역에 서 있을 때 승강장 출입문 쪽을 보여 줘요 · 실차 배치가 아닌 보조 화면'],
     btn_atcack: ['ATC 확인', '경보음 멈춤'], btn_bcast: ['안내방송'], btn_buzzer: ['차장 부저'], btn_baton: ['배터리 투입'], btn_batoff: ['배터리 차단'],
     btn_panup: ['판토그래프 상승'], btn_pandn: ['판토그래프 하강'], btn_hscbon: ['주차단기 투입', '판토 상승 후'], btn_hscboff: ['주차단기 차단'],
     btn_head: ['전조등'], btn_wiper: ['와이퍼'], btn_brktest: ['제동 시험', '제동 핸들 B7 이상, 주공기 600 kPa 이상'], btn_light: ['객실등'], btn_eb: ['비상제동', '다시 누르면 풀림 (핸들 B7)'],
     btn_dopenL: ['좌측 출입문 열림'], btn_dcloseL: ['출입문 닫힘'], btn_reopenL: ['좌측 재개폐'], btn_dopenR: ['우측 출입문 열림'], btn_dcloseR: ['출입문 닫힘'], btn_reopenR: ['우측 재개폐'],
     lamp_door: ['출입문 닫힘 표시등'], lamp_psd: ['스크린도어 닫힘 표시등'], lamp_atc: ['ATC 제동 표시등'], lamp_pb: ['주차제동 표시등'], lamp_panto: ['판토 상승 표시등'], lamp_hscb: ['주차단기 투입 표시등'], lamp_eb: ['비상제동 표시등'],
     scr_atc: ['ATC 속도 화면', '속도 · 지령속도 · 제어 단계 · 방향 · 출입문'], scr_tcms: ['TCMS 화면', '칸별 출입문 · 스크린도어 · 전원 · 공기압'],
+    ...Object.fromEntries(Object.entries(cabLayout.controls).map(([name,spec])=>[name,[spec.title,spec.help||'사진에서 확인되는 표시 위치 · 점등은 게임 상태를 표시합니다']])),
   };
   const tip = $('tip');
-  const showTip = (name, e) => { const l = LABEL[name]; if (!l) return; tip.innerHTML = l[0] + (l[1] ? `<small>${l[1]}</small>` : ''); tip.hidden = false; tip.style.left = Math.min(innerWidth - 220, e.clientX + 14) + 'px'; tip.style.top = Math.max(8, e.clientY - 46) + 'px'; };
+  const showTip = (name, e) => { const l = LABEL[name]; if (!l) return; tip.innerHTML = l[0] + (l[1] ? `<small>${l[1]}</small>` : ''); tip.hidden = false; tip.style.left = Math.max(8, Math.min(innerWidth - Math.min(420, innerWidth - 16) - 8, e.clientX + 14)) + 'px'; tip.style.top = Math.max(8, e.clientY - 46) + 'px'; };
   const hideTip = () => { tip.hidden = true; };
-  const clickCtl = (name) => {
-    if (name.startsWith('btn_')) { cab.press(name); act(name.slice(4)); }
+  const clickCtl = (name,uv) => {
+    if (name === 'btn_rdos1' || name === 'btn_rdos2') return; // handled as held contacts, never as independent clicks
+    if (name === 'scr_atc' || name === 'scr_tcms') {
+      if(!uv || !run.sys.bat || (name==='scr_atc'&&!run.sys.key))return;
+      const x=uv.x*512,y=(1-uv.y)*384;
+      if(name==='scr_tcms'&&y>=354&&x>=5&&x<511)act('screen:tcms:'+Math.min(4,Math.floor((x-5)/102)));
+      if(name==='scr_atc'&&x>=418&&x<=493){const i=Math.round((y-88)/55);if(i>=0&&i<4&&Math.abs(y-(88+i*55))<=19)act('screen:atc:'+i);}
+      return;
+    }
+    if (cabLayout.controls[name]?.action) { cab.press(name); act(cabLayout.controls[name].action); }
+    else if (name.startsWith('btn_')) { cab.press(name); act(name.slice(4)); }
     else if (name === 'ctl_key') act('key');
     else if (name === 'ctl_rev') act(run.rev === 1 ? 'rev0' : 'rev1');
     else if (name === 'ctl_mc') toast('주간제어기는 위아래로 끌어서 조작해요');
   };
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   ray.far = 4;
-  const pick = (e) => {
+  const pickHit = (e) => {
     if (view.mode !== 'cab' || !started) return null;
     const r = canvas.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const h = ray.intersectObjects(cab.pickables, false)[0];
-    return h ? h.object.userData.ctl : null;
+    return ray.intersectObjects(cab.pickables.filter(o=>o.visible), false)[0] || null;
   };
+  const pick = e => pickHit(e)?.object.userData.ctl || null;
   $('btnRate').onclick = () => setRate(rates[(rates.indexOf(run.rate) + 1) % rates.length]);
   $('btnView').onclick = nextView;
-  const toggleSound = () => { sound.setOn(!sound.on); $('btnSound').textContent = sound.on ? '소리 켬' : '소리 끔'; $('btnSound').classList.toggle('on', sound.on); };
+  const toggleSound = () => { sound.setOn(!sound.on); if(!sound.on){pa.stop();resetHorn();} $('btnSound').textContent = sound.on ? '소리 켬' : '소리 끔'; $('btnSound').classList.toggle('on', sound.on); };
   $('btnSound').onclick = toggleSound;
-  const toggleMenu = (force) => { const m = $('menu'); m.hidden = force === undefined ? !m.hidden : !force; };
+  const toggleMenu = (force) => { resetRdos(); resetHorn(); const m = $('menu'); m.hidden = force === undefined ? !m.hidden : !force; if (!m.hidden) closeDetail(); };
+  function toggleDetail(which) {
+    if (detail === which) { closeDetail(); return; }
+    toggleMenu(false); togglePanel(false);
+    detail = which;
+    $('displayName').textContent = which.toUpperCase();
+    $('detailScreen').replaceChildren(cab.displays[which].canvas);
+    $('displayDetail').hidden = false;
+    canvas.focus({ preventScroll: true });
+  }
+  $('atcDetail').onclick = () => toggleDetail('atc');
+  $('tcmsDetail').onclick = () => toggleDetail('tcms');
+  $('detailClose').onclick = closeDetail;
+  $('detailScreen').onclick = e => {
+    if (!detail) return;
+    const bounds = cab.displays[detail].canvas.getBoundingClientRect();
+    clickCtl('scr_' + detail, {
+      x: (e.clientX - bounds.left) / bounds.width,
+      y: 1 - (e.clientY - bounds.top) / bounds.height,
+    });
+  };
   $('btnMenu').onclick = () => toggleMenu();
   $('menuClose').onclick = () => toggleMenu(false);
   $('assist').onchange = (e) => { run.assist = e.target.checked; };
@@ -433,6 +565,8 @@ async function main() {
   // ------------------------------------------------------------ start / result
   let started = false;
   const begin = (auto, challenge = false, tutorial = false) => {
+    resetRdos();
+    pa.stop();cabAux.light=true;cabAux.paSelection=0;
     started = true; $('start').hidden = true; document.body.classList.add('running');
     D = DIRS[tutorial ? 'fwd' : $('dirSel').value] || DIRS.fwd;
     applyEnv(tutorial ? 'dusk' : $('timeSel').value, !tutorial && $('wxSel').value === 'rain');
@@ -440,7 +574,7 @@ async function main() {
     run.eventsOn = !tutorial && $('evtChk').checked;
     setupDirection(); oppState.spawned = false; opp.group.visible = false;
     run.mode = tutorial ? 'tut' : challenge ? 'chal' : auto ? 'watch' : 'drive';
-    sound.start(); run.challenge = challenge; run.reset(!auto && !tutorial && $('coldStart').checked); run.assist = challenge ? false : tutorial ? true : $('assist').checked; run.setAuto(auto); syncMode(); syncPanel();
+    resetHorn(); sound.start(); run.challenge = challenge; run.reset(!auto && !tutorial && $('coldStart').checked); run.assist = challenge ? false : tutorial ? true : $('assist').checked; run.setAuto(auto); syncMode(); syncPanel();
     tut.on = tutorial; tut.i = 0; document.body.classList.toggle('tut', tutorial); $('tut').hidden = !tutorial;
     document.body.classList.toggle('challenge', challenge); $('chal').hidden = !challenge;
     canvas.focus({ preventScroll: true });
@@ -451,6 +585,10 @@ async function main() {
   $('btnDrive').onclick = () => { begin.shown = performance.now(); begin(false); };
   $('btnChal').onclick = () => { begin.shown = performance.now(); begin(false, true); };
   const restart = () => {
+    closeDetail();
+    resetRdos();
+    resetHorn();
+    pa.stop();cabAux.light=true;cabAux.paSelection=0;
     const ch = run.challenge, wasAuto = run.auto && !ch && !run.cold;
     run.reset(); if (ch) { run.assist = false; run.setAuto(false); } else run.setAuto(wasAuto);
     oppState.spawned = false; opp.group.visible = false; $('result').hidden = true;
@@ -523,6 +661,7 @@ async function main() {
     $('resDoor').textContent = dn.length ? dn.join(' · ') : r.challenge ? '-' : '차장이 취급';
     if (r.overrun) $('resErrNote').textContent = '정지선을 3m 넘게 지나쳤다가 맞춤';
     recordResult(r);
+    closeDetail();
     $('result').hidden = false;
   }
 
@@ -710,7 +849,8 @@ async function main() {
     // bloom picks pixels before exposure is applied: raise its threshold when the scene is exposed down (daylight)
     if (bloom) { const k = Math.min(1, exposure / 0.52); bloom.threshold = 1.05 / k; bloom.strength = 0.32 * k * k; }
     head.intensity = run.sys.head && run.sys.bat ? lerp(300, ENV.P.head, amb) : 0;
-    cab.uCab.value = lerp(0.05, ENV.P.cab * (ENV.rain ? 0.7 : 1), amb);
+    cab.uCab.value = lerp(0.18, ENV.P.cab * (ENV.rain ? 0.7 : 1), amb);
+    if(!cabAux.light)cab.uCab.value*=.22;
     // deep underground nothing of the open air can be seen: skip drawing it and refreshing the sun shadows
     const under = view.mode !== 'chase' && (camU < key.portal - 90 || camU > key.hillPortal + 90);
     showOutdoor(!under);
@@ -744,7 +884,7 @@ async function main() {
     if (started && !run.auto && run.v > 0 && run.kph > run.limit + 0.5 && atcAck <= 0) { shake.bell = (shake.bell || 0) - dt; if (shake.bell <= 0) { sound.bell(); shake.bell = 0.9; } }
     const inSt = run.state === 'ready' || Math.abs(run.left) < 40;
     const cst = { v: run.kph, limit: run.limit, notch: notchLabel(run.notch), notchN: run.notch, rev: run.rev, next: D.to, dest: D.dest, dist: run.state === 'done' ? '도착' : fmtM(run.left), clock: clock(clock0off + run.clock), acc: run.a, sys: run.sys,
-      doorsL: run.door.L, doorsR: run.door.R, psd: run.psd.pos, psdOk: inSt && run.v === 0 && run.inTolerance, inStation: inSt, doorsClosed: run.doorsClosed, psdClosed: run.psdClosed, atc: run.atc };
+      doorsL: run.door.L, doorsR: run.door.R, psd: run.psd.pos, psdOk: inSt && run.v === 0 && run.inTolerance, inStation: inSt, doorsClosed: run.doorsClosed, psdClosed: run.psdClosed, atc: run.atc, cablight:cabAux.light, auto:run.auto, paVolume:pa.volume, paActive:!!pa.active, paSelection:cabAux.paSelection };
     cab.animate(cst, dt);
     if (hud.t > 0.12) { hud.t = 0; updateHUD(); cab.draw(cst); }
     sound.update({ v: run.v, inTunnel: amb < 0.5, effort: run.notch === 0 ? 0 : run.notch > 0 ? run.notch / 4 : -run.notch / 7, passing });
@@ -805,7 +945,7 @@ async function main() {
     jump(s, v = 0) { started = true; $('start').hidden = true; run.reset(false); run.setAuto(true); run.skipToRun(); run.s = s; run.v = v; },
     view: setView, look(yaw, pitch, dist) { view.yaw = yaw; view.pitch = pitch; if (dist) view.dist = dist; },
     settle(n = 1) { for (let i = 0; i < n; i++) render(0.5); },
-    scene, render: () => render(0.016), info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, progs: renderer.info.programs.length }), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
+    scene, sound, render: () => render(0.016), info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, progs: renderer.info.programs.length }), key, s0, run, renderer, setExposure(e) { exposure = e; }, begin,
     cab, camera, pax, ichon, dongjak, get ao() { return ao; }, get bloom() { return bloom; }, get blur() { return blur; }, get composer() { return composer; }, pick(x, y) { ndc.set(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); return ray.intersectObjects(scene.children, true).filter((h) => h.distance > 4).slice(0, 2).map((h) => h.object.name + '|' + (h.object.material && h.object.material.name) + '|' + h.distance.toFixed(2) + '|' + h.point.toArray().map((v) => v.toFixed(1)).join(',')); }, screenOf(name) { const o = cab.controls.get(name); const v = new THREE.Vector3(); o.getWorldPosition(v); v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
   };
 }

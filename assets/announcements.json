@@ -1,0 +1,8 @@
+{
+  "next-dongjak":{"file":"pa-next-dongjak.wav","text":"다음 역은 동작역입니다. 내리실 문은 오른쪽입니다."},
+  "next-ichon":{"file":"pa-next-ichon.wav","text":"다음 역은 이촌역입니다. 내리실 문은 오른쪽입니다."},
+  "arrive-dongjak":{"file":"pa-arrive-dongjak.wav","text":"이번 역은 동작역입니다. 두고 내리는 물건이 없는지 확인하시기 바랍니다."},
+  "arrive-ichon":{"file":"pa-arrive-ichon.wav","text":"이번 역은 이촌역입니다. 두고 내리는 물건이 없는지 확인하시기 바랍니다."},
+  "close":{"file":"pa-close.wav","text":"출입문을 닫겠습니다. 한 걸음 물러나 주시기 바랍니다."},
+  "safety":{"file":"pa-safety.wav","text":"열차가 움직일 때에는 손잡이를 잡아 주시기 바랍니다."}
+}

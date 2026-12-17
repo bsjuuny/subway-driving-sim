@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rng, indoorFlat } from './util.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createPassengerModels } from './passengerModels.js';
 
 // Simple platform crowds: people queue at the screen doors, board when the doors open at the
 // departure station, and step off and walk away at the arrival station. No announcements.
@@ -12,82 +12,14 @@ const BOTTOMS = [0x1b1d24, 0x22252d, 0x2f3540, 0x3a3f48, 0x4b4f57, 0x2c3a52, 0x5
 const SKIN = [0xe8c4a8, 0xdcb393, 0xd1a584, 0xc49474, 0xf0d0b8];
 const BAGS = [0x151515, 0x3b2a1e, 0x5c4532, 0x2a3140, 0x7d6a55, 0x8c1f28];
 
-// One low-poly person (1.70 m, feet at the origin, facing +z) built from simple pieces.
-// Each vertex knows which colour slot it takes (skin, hair, top, bottom, shoes, bag), which limb
-// swings when walking, and which optional piece it belongs to (long hair, backpack, shoulder bag, skirt).
-function personGeometry() {
-  const parts = [];
-  // slot: 0 skin, 1 hair, 2 top, 3 bottom, 4 shoes, 5 bag; limb: 0 none, 1/2 legs L/R, 3/4 arms L/R; opt: 0 always, 1 long hair, 2 backpack, 3 shoulder bag, 4 skirt, 5 trousers
-  const add = (g, slot, limb = 0, opt = 0) => {
-    g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv');
-    const n = g.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { a[i * 3] = slot; a[i * 3 + 1] = limb; a[i * 3 + 2] = opt; }
-    g.setAttribute('aPart', new THREE.BufferAttribute(a, 3)); parts.push(g);
-  };
-  const cyl = (rt, rb, h, seg = 6) => new THREE.CylinderGeometry(rt, rb, h, seg, 1, true);
-  for (const sx of [-1, 1]) {
-    const leg = sx < 0 ? 1 : 2, arm = sx < 0 ? 3 : 4;
-    add(new THREE.BoxGeometry(0.1, 0.07, 0.25).translate(sx * 0.095, 0.035, 0.035), 4, leg);                 // shoe
-    add(cyl(0.068, 0.056, 0.42).translate(sx * 0.095, 0.27, 0), 3, leg, 5);                                    // shin (trousers)
-    add(cyl(0.05, 0.045, 0.42).translate(sx * 0.095, 0.27, 0), 0, leg, 4);                                      // bare shin under a skirt
-    add(cyl(0.085, 0.07, 0.42).translate(sx * 0.095, 0.66, 0), 3, leg);                                         // thigh
-    add(new THREE.SphereGeometry(0.075, 6, 4).scale(1, 1, 1).translate(sx * 0.195, 1.39, 0), 2);              // shoulder
-    add(cyl(0.056, 0.05, 0.3).translate(sx * 0.215, 1.24, 0), 2, arm);                                          // upper arm
-    add(cyl(0.048, 0.042, 0.28).translate(sx * 0.225, 0.97, 0.01), 2, arm);                                     // forearm (sleeve)
-    add(new THREE.SphereGeometry(0.045, 5, 3).scale(0.8, 1.2, 0.6).translate(sx * 0.228, 0.8, 0.015), 0, arm); // hand
-  }
-  add(cyl(0.17, 0.15, 0.2).scale(1, 1, 0.72).translate(0, 0.9, 0), 3);                                         // hips
-  add(cyl(0.245, 0.17, 0.4).scale(1, 1, 0.75).translate(0, 0.66, 0), 3, 0, 4);                                  // skirt
-  add(cyl(0.2, 0.17, 0.46, 8).scale(1, 1, 0.66).translate(0, 1.2, 0), 2);                                          // torso
-  add(new THREE.CylinderGeometry(0.21, 0.205, 0.06, 8, 1, false).scale(1, 1, 0.68).translate(0, 1.43, 0), 2);                                       // shoulders line
-  add(cyl(0.048, 0.052, 0.1).translate(0, 1.5, 0), 0);                                                          // neck
-  add(new THREE.SphereGeometry(0.1, 9, 6).scale(0.92, 1.12, 1.0).translate(0, 1.6, 0.005), 0);               // head
-  add(new THREE.SphereGeometry(0.107, 9, 4, 0, Math.PI * 2, 0, Math.PI * 0.55).scale(0.95, 1.1, 1.05).translate(0, 1.61, -0.012), 1);   // hair cap
-  add(new THREE.BoxGeometry(0.2, 0.28, 0.06).translate(0, 1.43, -0.085), 1, 0, 1);                            // long hair down the back
-  add(new THREE.BoxGeometry(0.29, 0.38, 0.15).translate(0, 1.17, -0.2), 5, 0, 2);                              // backpack
-  add(new THREE.BoxGeometry(0.06, 0.03, 0.3).translate(0.13, 1.42, -0.04), 5, 0, 2);                          // strap
-  add(new THREE.BoxGeometry(0.07, 0.24, 0.27).translate(0.27, 0.92, 0), 5, 0, 3);                             // shoulder bag
-  const g = mergeGeometries(parts); g.computeBoundingSphere();
-  return g;
-}
-
-export function buildPassengers(scene, path, tier) {
+export function buildPassengers(scene, path, tier, assets) {
   const MAX = tier === 'low' ? 220 : 380;
-  const geo = personGeometry();
   const iTop = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3), iBot = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
   const iHair = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3), iSkin = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
   const iBag = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3), iOpt = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
   const iAnim = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 2), 2); iAnim.setUsage(THREE.DynamicDrawUsage);
-  Object.entries({ iTop, iBot, iHair, iSkin, iBag, iOpt, iAnim }).forEach(([k, a]) => geo.setAttribute(k, a));
-  const mat = indoorFlat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }), 0.5, 'paxPeople');
-  const prev = mat.onBeforeCompile;
-  mat.onBeforeCompile = (sh) => {
-    prev(sh);
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>
-        attribute vec3 aPart; attribute vec3 iTop; attribute vec3 iBot; attribute vec3 iHair; attribute vec3 iSkin; attribute vec3 iBag; attribute vec4 iOpt; attribute vec2 iAnim;
-        varying vec3 vPaxCol;
-        vec3 swing(vec3 p, float pivotY, float a) { float y = p.y - pivotY; float c = cos(a), s = sin(a); return vec3(p.x, pivotY + y * c - p.z * s, y * s + p.z * c); }`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        float slot = aPart.x, limb = aPart.y, opt = aPart.z;
-        // optional pieces: iOpt = (long hair, backpack, shoulder bag, skirt); trousers whenever there is no skirt
-        float keep = 1.0;
-        if (opt > 0.5 && opt < 1.5) keep = iOpt.x; else if (opt > 1.5 && opt < 2.5) keep = iOpt.y; else if (opt > 2.5 && opt < 3.5) keep = iOpt.z;
-        else if (opt > 3.5 && opt < 4.5) keep = iOpt.w; else if (opt > 4.5) keep = 1.0 - iOpt.w;
-        transformed *= keep;
-        // walking: legs swing from the hip, arms from the shoulder, opposite phase
-        float ph = iAnim.x, amt = iAnim.y;
-        if (limb > 0.5 && limb < 2.5) transformed = swing(transformed, 0.88, sin(ph + (limb > 1.5 ? 3.14159 : 0.0)) * 0.42 * amt);
-        if (limb > 2.5) transformed = swing(transformed, 1.4, sin(ph + (limb > 3.5 ? 0.0 : 3.14159)) * 0.32 * amt);
-        vPaxCol = slot < 0.5 ? iSkin : slot < 1.5 ? iHair : slot < 2.5 ? iTop : slot < 3.5 ? iBot : slot < 4.5 ? vec3(0.06) + iBot * 0.25 : iBag;`);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPaxCol;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vPaxCol;');
-  };
-  mat.customProgramCacheKey = () => 'paxPeople2';
-  const mesh = new THREE.InstancedMesh(geo, mat, MAX);
-  mesh.frustumCulled = false; mesh.count = 0; mesh.userData.noReflect = true; mesh.castShadow = false; scene.add(mesh);
-  const body = mesh;
+  const mesh = createPassengerModels(scene, assets, MAX, iAnim);
+  const body = mesh.body;
   const C = new THREE.Color();
   let people = [];
   const M = new THREE.Matrix4(), S = new THREE.Matrix4(), R = new THREE.Matrix4();

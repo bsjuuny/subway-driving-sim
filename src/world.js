@@ -3,6 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
 import { rng, clamp } from './util.js';
+import { buildDetailedTrees } from './vegetation.js';
+import { buildBuildingDetails, isCaelitus } from './buildingDetails.js';
 
 const SUN_AZ = new THREE.Vector3(-0.78, 0, 0.62).normalize();   // west-south-west
 export function sunVector(elevDeg) {
@@ -13,9 +15,9 @@ export function sunVector(elevDeg) {
 // Time of day and weather. Each preset sets the sky model, the sun (or moon) light,
 // ambient, fog and how strongly city windows glow; exposure targets live with the camera code.
 export const PRESETS = {
-  dusk: { sky: { sun: 2.6, turbidity: 2.8, rayleigh: 2.2, mie: 0.0022, g: 0.7 }, light: { elev: 7, color: 0xffa765, i: 2.3 }, hemi: [0x9aa8cc, 0x3b3431, 1.7], fog: [0x6f6a7c, 0.00019], env: 0.55, win: 1.5, out: 0.46, cab: 0.26, head: 50, label: '해 질 녘' },
-  day: { sky: { sun: 40, turbidity: 2.4, rayleigh: 1.1, mie: 0.004, g: 0.8 }, light: { elev: 40, color: 0xfff1de, i: 3.0 }, hemi: [0xbcd4f2, 0x5a5146, 1.1], fog: [0xa9b9c9, 0.00014], env: 0.7, win: 0.05, out: 0.2, cab: 0.22, head: 0, label: '낮' },
-  night: { sky: { sun: -9, turbidity: 2, rayleigh: 0.5, mie: 0.003, g: 0.8 }, light: { elev: 34, color: 0x8ea2d8, i: 0.32 }, hemi: [0x2a3550, 0x0d0b0b, 0.55], fog: [0x0c0f17, 0.0002], env: 0.22, win: 2.6, out: 1.05, cab: 0.12, head: 130, label: '밤' },
+  dusk: { sky: { sun: 2.6, turbidity: 2.8, rayleigh: 2.2, mie: 0.0022, g: 0.7 }, light: { elev: 7, color: 0xffa765, i: 2.3 }, hemi: [0x9aa8cc, 0x3b3431, 1.7], fog: [0x6f6a7c, 0.00019], env: 0.55, win: 1.5, out: 0.46, cab: 0.38, head: 50, label: '해 질 녘' },
+  day: { sky: { sun: 40, turbidity: 2.4, rayleigh: 1.1, mie: 0.004, g: 0.8 }, light: { elev: 40, color: 0xfff1de, i: 3.0 }, hemi: [0xbcd4f2, 0x5a5146, 1.1], fog: [0xa9b9c9, 0.00014], env: 0.7, win: 0.05, out: 0.2, cab: 0.36, head: 0, label: '낮' },
+  night: { sky: { sun: -9, turbidity: 2, rayleigh: 0.5, mie: 0.003, g: 0.8 }, light: { elev: 34, color: 0xb2c2d6, i: 0.5 }, hemi: [0x8493a8, 0x3b4550, 1.2], fog: [0x171e25, 0.00022], env: 0.2, win: 1.8, out: 1.0, cab: 0.2, head: 130, label: '밤' },
 };
 const RAIN = { turbidity: 9, rayleigh: 0.7, clouds: [0.92, 0.85], light: 0.35, hemi: 0.75, fog: [0x5d636b, 2.6], env: 0.75 };
 
@@ -146,7 +148,7 @@ export function buildWater(scene, T, tier, sunDir, city, terrain) {
   let water, update;
   if (tier !== 'low') {
     water = new Water(geo, { textureWidth: tier === 'high' ? 768 : 384, textureHeight: tier === 'high' ? 768 : 384, waterNormals: T.waterNormals, sunDirection: sunDir.clone(),
-      sunColor: 0xffb27a, waterColor: 0x15232c, distortionScale: 1.6, fog: true, alpha: 1 });
+      sunColor: 0xf4d9b1, waterColor: 0x243738, distortionScale: 1.0, fog: true, alpha: 1 });
     water.material.uniforms.size.value = 3.0;
     update = (t) => { water.material.uniforms.time.value = t * 0.35; };
   } else {
@@ -170,7 +172,7 @@ export function buildCity(scene, city, terrain, density, T = {}) {
   const roofPos = [], roofIdx = [];
   const tints = [[0.80, 0.78, 0.73], [0.74, 0.73, 0.70], [0.84, 0.82, 0.78], [0.66, 0.68, 0.70], [0.73, 0.66, 0.57], [0.78, 0.76, 0.68], [0.70, 0.62, 0.55], [0.62, 0.66, 0.70]];
   // apartment complexes: pale body colours (the accent colour comes from the shader per complex)
-  const aptTints = [[0.93, 0.92, 0.88], [0.90, 0.88, 0.83], [0.95, 0.94, 0.92], [0.88, 0.87, 0.85], [0.92, 0.89, 0.84]];
+  const aptTints = [[0.72, 0.75, 0.73], [0.76, 0.74, 0.69], [0.79, 0.80, 0.77], [0.67, 0.71, 0.72], [0.75, 0.73, 0.69]];
   const col = [], rcol = [];
   const slabs = [], fins = [];   // [cx, y, cz, angle, length, depth, height, tint]
   let n = 0;
@@ -191,6 +193,7 @@ export function buildCity(scene, city, terrain, density, T = {}) {
     return [cx, cz, a, lu, lv, A / best.area];
   };
   for (const b of city.buildings) {
+    if (isCaelitus(b)) continue;
     const h = b[0], base = b[1] - 0.5;
     if (density < 1 && h < 10 && r() > density) continue;
     let ring = []; for (let i = 2; i < b.length; i += 2) ring.push([b[i], b[i + 1]]);
@@ -438,6 +441,7 @@ export function buildCity(scene, city, terrain, density, T = {}) {
     im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = true; im.receiveShadow = true; scene.add(im);
   }
   // sparse generic blocks beyond the mapped area
+  buildBuildingDetails(scene, city, terrain, density, uWin);
   const far = buildFarCity(scene, terrain, density);
   return { uWin, uWinFar: far.uWin };
 }
@@ -479,57 +483,7 @@ function buildFarCity(scene, terrain, density) {
   return { uWin };
 }
 
-// Leaf texture: clusters of small leaves on transparent ground, near-white so the instance colour tints it.
-function leafTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); const r = rng(5);
-  g.clearRect(0, 0, 256, 256);
-  for (let i = 0; i < 900; i++) {
-    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 118, x = 128 + Math.cos(a) * d, y = 128 + Math.sin(a) * d * 0.92;
-    const l = 7 + r() * 7, w = l * (0.42 + r() * 0.15), ang = r() * Math.PI;
-    const v = 150 + r() * 105 - d * 0.35;
-    g.fillStyle = `rgb(${v * 0.82 | 0},${v | 0},${v * 0.68 | 0})`;
-    g.beginPath(); g.ellipse(x, y, l, w, ang, 0, Math.PI * 2); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
-}
-
-// Trees in woods and parks (instanced): a trunk with a couple of limbs, a soft inner crown and crossed
-// leaf cards around it whose normals point out from the crown centre, so the light wraps round like foliage.
-export function buildTrees(scene, city, tier) {
-  const n = Math.min(city.trees.length, tier === 'high' ? 11000 : tier === 'mid' ? 6000 : 2200);
-  const parts = [];
-  const core = new THREE.IcosahedronGeometry(0.78, tier === 'high' ? 1 : 0); core.translate(0, 1.6, 0); core.deleteAttribute('uv');
-  { const uv = new Float32Array(core.attributes.position.count * 2).fill(0.5); core.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }   // centre of the leaf texture: solid leaves
-  parts.push(core);
-  const cards = tier === 'low' ? 5 : 8, r0 = rng(21);
-  for (let k = 0; k < cards; k++) {
-    const q = new THREE.PlaneGeometry(1.55, 1.55);
-    q.rotateY(r0() * Math.PI); q.rotateX((r0() - 0.5) * 1.2);
-    q.translate((r0() - 0.5) * 0.7, 1.6 + (r0() - 0.5) * 0.7, (r0() - 0.5) * 0.7);
-    parts.push(q);
-  }
-  const crown = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
-  { // foliage normals: from the crown centre, tilted up a little
-    const P = crown.attributes.position, N = crown.attributes.normal, v = new THREE.Vector3();
-    for (let i = 0; i < P.count; i++) { v.set(P.getX(i), (P.getY(i) - 1.6) + 0.35, P.getZ(i)).normalize(); N.setXYZ(i, v.x, v.y, v.z); }
-  }
-  const trunk = new THREE.CylinderGeometry(0.06, 0.13, 1.25, 6); trunk.translate(0, 0.62, 0);
-  const leaves = leafTexture();
-  const cmat = new THREE.MeshStandardMaterial({ map: leaves, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
-  const cm = new THREE.InstancedMesh(crown, cmat, n);
-  cm.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaves, alphaTest: 0.42 });
-  const tm = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 1 }), n);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), r = rng(9);
-  for (let i = 0; i < n; i++) {
-    const [x, y, z, h] = city.trees[i];
-    const w = h * (0.3 + r() * 0.12);
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * 6.28);
-    m.compose(new THREE.Vector3(x, y - 0.3, z), q, new THREE.Vector3(w, h * 0.42, w)); cm.setMatrixAt(i, m);
-    c.setHSL(0.22 + r() * 0.1, 0.38 + r() * 0.2, 0.3 + r() * 0.12); cm.setColorAt(i, c);
-    m.compose(new THREE.Vector3(x, y - 0.3, z), q, new THREE.Vector3(1 + h * 0.02, h * 0.4, 1 + h * 0.02)); tm.setMatrixAt(i, m);
-  }
-  for (const im of [cm, tm]) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = tier === 'high'; im.receiveShadow = true; im.userData.noReflect = true; scene.add(im); }
-}
+export function buildTrees(scene, city, tier, assets) { buildDetailedTrees(scene, city, tier, assets); }
 
 // Distant mountain silhouettes (Gwanaksan to the south, Namsan/Bugaksan north).
 export function buildMountains(scene) {

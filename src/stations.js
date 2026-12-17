@@ -3,6 +3,7 @@ import { sweep, boxStrips, instancesAlong, indoor, indoorFlat } from './util.js'
 import { stationSign, doorHeader } from './textures.js';
 import { bendModule } from './modules.js';
 import { dressStation } from './stationDress.js';
+import { stationArchitecture } from './stationArchitecture.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const PH = 1.12;      // platform height above rail top
@@ -30,7 +31,9 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
   const add = (g, m) => { const me = new THREE.Mesh(g, m); me.receiveShadow = true; G.add(me); return me; };
   // floors, walls, ceiling, lighting, screen door frames, columns and track come from the baked module
   // the module's evenly spaced screen-door posts are dropped: posts are placed at the real door openings below
-  const dropPosts = (name, x, y) => name === 's_doorframe' && (x === undefined || (Math.abs(x) > EDGE + 0.05 && Math.abs(x) < EDGE + 0.19 && y > PH + 0.1));
+  const replaced = new Set(['s_wall','s_seam','s_platform','s_yellow','s_column','s_ceiling','s_trough','s_light','s_header','s_line4','s_ad','s_bench','s_steel']);
+  const dropPosts = (name, x, y) => replaced.has(name) || (name === 's_doorframe' && (x === undefined || (Math.abs(x) > EDGE + 0.05 && Math.abs(x) < EDGE + 0.19 && y > PH + 0.1)));
+  stationArchitecture(G, path, u0, u1, o);
   if (mod) { G.add(bendModule(mod.gltf, path, u0, u1, mod.L, mod.mat, dropPosts)); dressStation(G, path, u0, u1, mod.L, o); }
   void mWall; void mFloor; void mCeil; void mTrackway; void mEdge; void mYellow; void mColumn; void mLight;
 
@@ -47,7 +50,7 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
   // platform screen doors: posts, glass, header
   void mPost;
   // screen doors on both platforms, with openings where each direction's train stops
-  const mFrame = indoorFlat(new THREE.MeshStandardMaterial({ color: 0x9ea3a8, metalness: 0.8, roughness: 0.3 }), 0.35, 'psdFrame');
+  const mFrame = indoorFlat(new THREE.MeshStandardMaterial({ color: 0xa3b0b1, metalness: 0.68, roughness: 0.45 }), 0.35, 'psdFrame');
   const psd = { neg: buildPSD(G, path, u0, u1, psdDoors.neg, mGlass, mFrame, -1), pos: buildPSD(G, path, u0, u1, psdDoors.pos, mGlass, mFrame, 1) };
   add(sweep(path, u0, u1, 2, [
     [[EDGE + 0.035, PH + 2.85], [EDGE + 0.035, PH + 2.42]], [[-EDGE - 0.035, PH + 2.42], [-EDGE - 0.035, PH + 2.85]],
@@ -61,7 +64,7 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
   const mSign2 = indoorFlat(new THREE.MeshStandardMaterial({ map: signBack, emissiveMap: signBack, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.4 }), 0.1, 'sign');
   const sg = new THREE.PlaneGeometry(4.4, 1.1);
   for (let u = u0 + 14; u < u1 - 10; u += 26) {
-    for (const [lat, rot, mat] of [[WALL - 0.03, -Math.PI / 2, mSign2], [-WALL + 0.03, Math.PI / 2, mSign]]) {
+    for (const [lat, rot, mat] of [[WALL - 0.12, -Math.PI / 2, mSign2], [-WALL + 0.12, Math.PI / 2, mSign]]) {
       const m = new THREE.Mesh(sg, mat); path.matrix(u, lat, 4.75, m.matrix); m.matrix.multiply(new THREE.Matrix4().makeRotationY(rot)); m.matrixAutoUpdate = false; G.add(m);
     }
   }
@@ -69,14 +72,12 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
   // exterior shell for an elevated station
   if (o.elevated) {
     const mShell = new THREE.MeshStandardMaterial({ map: tex(T.concrete, 0.1, 0.1), color: 0xb9b6ae, roughness: 0.85 });
-    const mRoof = new THREE.MeshStandardMaterial({ color: 0x5d6166, roughness: 0.55, metalness: 0.5 });
+    const mRoof = new THREE.MeshStandardMaterial({ color: 0x536b73, roughness: 0.65, metalness: 0.4 });
     const shell = new THREE.Mesh(sweep(path, u0 - 2, u1 + 2, 2, [
       [[WALL + 0.4, -2.6], [WALL + 0.4, 2.2]], [[WALL + 0.4, 4.5], [WALL + 0.4, CEIL + 0.6]], [[-WALL - 0.4, CEIL + 0.6], [-WALL - 0.4, -2.6]],
       ...boxStrips(-WALL - 0.4, WALL + 0.4, -2.6, -1.0).slice(1, 2),
     ]), mShell);
     shell.castShadow = shell.receiveShadow = true; G.add(shell);
-    const roof = new THREE.Mesh(sweep(path, u0 - 4, u1 + 4, 2, [...boxStrips(-WALL - 1.6, WALL + 1.6, CEIL + 0.6, CEIL + 1.1)]), mRoof);
-    roof.castShadow = roof.receiveShadow = true; G.add(roof);
     // window band on the river (east) side wall exterior
 
     const cols = [];
