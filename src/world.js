@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
 import { rng, clamp } from './util.js';
@@ -210,6 +211,13 @@ export function buildCity(scene, city, terrain, density, T = {}) {
       cplx = Math.abs(Math.sin(Math.floor(cx / 220) * 12.9898 + Math.floor(cz / 220) * 78.233) * 43758.5453) % 1;
       tint = aptTints[Math.floor(cplx * aptTints.length)];
     }
+    // tall towers that are not slabs: apartment glazing on every face, no end walls
+    const isTower = !isApt && h >= 40;
+    if (isTower) {
+      let cx = 0, cz = 0; for (const [x, z] of ring) { cx += x; cz += z; } cx /= ring.length; cz /= ring.length;
+      cplx = Math.abs(Math.sin(Math.floor(cx / 220) * 12.9898 + Math.floor(cz / 220) * 78.233) * 43758.5453) % 1;
+      tint = aptTints[Math.floor(cplx * aptTints.length)];
+    }
     let along = 0, maxLen = 0;
     for (let i = 0; i < ring.length; i++) { const [a0, b0] = ring[i], [a1, b1] = ring[(i + 1) % ring.length]; maxLen = Math.max(maxLen, Math.hypot(a1 - a0, b1 - b0)); }
     // balcony side: the long wall facing most to the south (+z)
@@ -222,7 +230,7 @@ export function buildCity(scene, city, terrain, density, T = {}) {
       const v = pos.length / 3;
       const end = isApt && len < maxLen * 0.8 ? 1 : 0, south = isApt && i === southI ? 1 : 0;
       pos.push(x0, base, z0, x1, base, z1, x1, base + h + 0.5, z1, x0, base + h + 0.5, z0);
-      for (let k = 0; k < 4; k++) { nor.push(nx, 0, nz); seed.push(s); hs.push(h); lens.push(maxLen > 30 && len < 16 && len < maxLen * 0.4 ? 1 : 0); col.push(...tint); apt.push(isApt ? 1 : 0, end, south, cplx); }
+      for (let k = 0; k < 4; k++) { nor.push(nx, 0, nz); seed.push(s); hs.push(h); lens.push(maxLen > 30 && len < 16 && len < maxLen * 0.4 ? 1 : 0); col.push(...tint); apt.push(isApt || isTower ? 1 : 0, end, isTower ? 1 : south, cplx); }
       loc.push(0, len, len, len, len, len, 0, len);
       fac.push(along, -0.5, along + len, -0.5, along + len, h, along, h);
       idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
@@ -471,21 +479,54 @@ function buildFarCity(scene, terrain, density) {
   return { uWin };
 }
 
-// Trees in woods and parks (instanced, low poly).
+// Leaf texture: clusters of small leaves on transparent ground, near-white so the instance colour tints it.
+function leafTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); const r = rng(5);
+  g.clearRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 118, x = 128 + Math.cos(a) * d, y = 128 + Math.sin(a) * d * 0.92;
+    const l = 7 + r() * 7, w = l * (0.42 + r() * 0.15), ang = r() * Math.PI;
+    const v = 150 + r() * 105 - d * 0.35;
+    g.fillStyle = `rgb(${v * 0.82 | 0},${v | 0},${v * 0.68 | 0})`;
+    g.beginPath(); g.ellipse(x, y, l, w, ang, 0, Math.PI * 2); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+
+// Trees in woods and parks (instanced): a trunk with a couple of limbs, a soft inner crown and crossed
+// leaf cards around it whose normals point out from the crown centre, so the light wraps round like foliage.
 export function buildTrees(scene, city, tier) {
   const n = Math.min(city.trees.length, tier === 'high' ? 11000 : tier === 'mid' ? 6000 : 2200);
-  const crown = new THREE.IcosahedronGeometry(1, 0); crown.translate(0, 1.6, 0);
-  const trunk = new THREE.CylinderGeometry(0.08, 0.12, 1, 5); trunk.translate(0, 0.5, 0);
-  const cm = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ color: 0x3d5232, roughness: 1, flatShading: true }), n);
-  const tm = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x3a2e24, roughness: 1 }), n);
+  const parts = [];
+  const core = new THREE.IcosahedronGeometry(0.78, tier === 'high' ? 1 : 0); core.translate(0, 1.6, 0); core.deleteAttribute('uv');
+  { const uv = new Float32Array(core.attributes.position.count * 2).fill(0.5); core.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }   // centre of the leaf texture: solid leaves
+  parts.push(core);
+  const cards = tier === 'low' ? 5 : 8, r0 = rng(21);
+  for (let k = 0; k < cards; k++) {
+    const q = new THREE.PlaneGeometry(1.55, 1.55);
+    q.rotateY(r0() * Math.PI); q.rotateX((r0() - 0.5) * 1.2);
+    q.translate((r0() - 0.5) * 0.7, 1.6 + (r0() - 0.5) * 0.7, (r0() - 0.5) * 0.7);
+    parts.push(q);
+  }
+  const crown = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+  { // foliage normals: from the crown centre, tilted up a little
+    const P = crown.attributes.position, N = crown.attributes.normal, v = new THREE.Vector3();
+    for (let i = 0; i < P.count; i++) { v.set(P.getX(i), (P.getY(i) - 1.6) + 0.35, P.getZ(i)).normalize(); N.setXYZ(i, v.x, v.y, v.z); }
+  }
+  const trunk = new THREE.CylinderGeometry(0.06, 0.13, 1.25, 6); trunk.translate(0, 0.62, 0);
+  const leaves = leafTexture();
+  const cmat = new THREE.MeshStandardMaterial({ map: leaves, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
+  const cm = new THREE.InstancedMesh(crown, cmat, n);
+  cm.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaves, alphaTest: 0.42 });
+  const tm = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 1 }), n);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), r = rng(9);
   for (let i = 0; i < n; i++) {
     const [x, y, z, h] = city.trees[i];
-    const w = h * (0.32 + r() * 0.12);
+    const w = h * (0.3 + r() * 0.12);
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * 6.28);
     m.compose(new THREE.Vector3(x, y - 0.3, z), q, new THREE.Vector3(w, h * 0.42, w)); cm.setMatrixAt(i, m);
-    c.setHSL(0.24 + r() * 0.08, 0.32 + r() * 0.15, 0.18 + r() * 0.1); cm.setColorAt(i, c);
-    m.compose(new THREE.Vector3(x, y - 0.3, z), q, new THREE.Vector3(1, h * 0.4, 1)); tm.setMatrixAt(i, m);
+    c.setHSL(0.22 + r() * 0.1, 0.38 + r() * 0.2, 0.3 + r() * 0.12); cm.setColorAt(i, c);
+    m.compose(new THREE.Vector3(x, y - 0.3, z), q, new THREE.Vector3(1 + h * 0.02, h * 0.4, 1 + h * 0.02)); tm.setMatrixAt(i, m);
   }
   for (const im of [cm, tm]) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = tier === 'high'; im.receiveShadow = true; im.userData.noReflect = true; scene.add(im); }
 }

@@ -38,73 +38,124 @@ def side_extrude(name, prof, width, material, bevel=0.05):
         m = ob.modifiers.new('bev', 'BEVEL'); m.width = bevel; m.segments = 2; m.limit_method = 'ANGLE'; m.angle_limit = math.radians(30)
     return ob
 
+def loft(name, prof, width, material, belt=None, crown=0.05, pinch=0.1, tumble=0.1, slices=7, bevel=0.0):
+    """Like side_extrude, but lofted through several slices across the width so the body can be
+    rounded: narrower towards the nose and tail (pinch), leaning in above the belt line (tumble),
+    and crowned so the roof and bonnet curve down to the sides (crown)."""
+    zs = [z for z, y in prof]; zmin, zmax = min(zs), max(zs); zc = (zmin + zmax) / 2; zh = (zmax - zmin) / 2
+    ys = [y for z, y in prof]; ymax = max(ys)
+    bm = bmesh.new(); rows = []
+    for k in range(slices):
+        t = -1 + 2 * k / (slices - 1)
+        row = []
+        for z, y in prof:
+            e = abs((z - zc) / zh) if zh else 0
+            wf = 1 - pinch * e ** 4
+            if belt is not None and y > belt: wf *= 1 - tumble * min(1, (y - belt) / max(0.01, ymax - belt))
+            yy = y
+            if belt is not None and y > belt - 0.02: yy -= crown * t * t
+            row.append(bm.verts.new(g2b(t * width / 2 * wf, yy, z)))
+        rows.append(row)
+    n = len(prof)
+    for k in range(slices - 1):
+        a, b = rows[k], rows[k + 1]
+        for i in range(n):
+            j = (i + 1) % n
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(list(reversed(rows[0]))); bm.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    ob = mesh_from_bm(name, bm, material)
+    if bevel:
+        m = ob.modifiers.new('bev', 'BEVEL'); m.width = bevel; m.segments = 2; m.limit_method = 'ANGLE'; m.angle_limit = math.radians(40)
+    return ob
+
 def wheels(z_axles, track, r, w=0.22):
     out = []
     for z in z_axles:
         for s in (-1, 1):
-            out.append(cyl('tyre', (s * track / 2, r, z), r, w, 'x', M['tyre'], 14))
-            out.append(cyl('hub', (s * (track / 2 + w / 2 + 0.003), r, z), r * 0.55, 0.01, 'x', M['hub'], 10))
+            out.append(cyl('tyre', (s * track / 2, r, z), r, w, 'x', M['tyre'], 12))
+            out.append(cyl('hub', (s * (track / 2 + w / 2 + 0.003), r, z), r * 0.6, 0.012, 'x', M['hub'], 8))
+            out.append(cyl('arch', (s * (track / 2 + 0.02), r, z), r * 1.12, w * 0.9, 'x', M['trim'], 10))   # dark wheel well behind the tyre
     return out
 
 def lamps(front_z, rear_z, y, half, w=0.32, h=0.12):
-    head = [box('hl', (s * half, y, front_z), (w, h, 0.04), M['head']) for s in (-1, 1)]
-    tail = [box('tl', (s * half, y + 0.05, rear_z), (w, h, 0.04), M['tail']) for s in (-1, 1)]
+    head = [box('hl', (s * half, y, front_z), (w, h * 0.75, 0.05), M['head'], bevel=0.015) for s in (-1, 1)]
+    tail = [box('tl', (s * half, y + 0.05, rear_z), (w * 1.1, h, 0.05), M['tail'], bevel=0.015) for s in (-1, 1)]
     return head + tail
 
-def car(name, L, W, H, belt, hood, trunk, roof_front, roof_rear, ground=0.18, r=0.33, wheelbase=None):
+def car(name, L, W, H, belt, hood, trunk, roof_front, roof_rear, ground=0.18, r=0.33, wheelbase=None, clad=False):
     z0, z1 = -L / 2, L / 2
     wb = wheelbase or L * 0.6
-    prof = [(z0 + 0.05, ground + 0.12), (z1 - 0.05, ground + 0.12), (z1, ground + 0.35), (z1 - 0.02, belt - 0.08), (z1 - hood * 0.1, belt),
-            (z0 + trunk * 0.1, belt), (z0, belt - 0.1), (z0, ground + 0.3)]
-    body = side_extrude(name + '_lower', prof, W, M['body'], 0.06)
-    # greenhouse (glass) with a body-coloured roof on top
-    cab = [(z1 - hood, belt - 0.01), (z1 - hood - roof_front, H - 0.06), (z0 + trunk + roof_rear, H - 0.06), (z0 + trunk, belt - 0.01)]
-    glass = side_extrude(name + '_glass', cab, W - 0.12, M['glass'], 0.04)
-    roof = side_extrude(name + '_roof', [(z1 - hood - roof_front - 0.03, H - 0.08), (z1 - hood - roof_front - 0.05, H), (z0 + trunk + roof_rear + 0.05, H), (z0 + trunk + roof_rear + 0.03, H - 0.08)], W - 0.1, M['body'], 0.03)
-    # B pillar and sills
-    pill = [box('bp', (s * (W / 2 - 0.07), (belt + H) / 2, (z1 - hood - roof_front + z0 + trunk + roof_rear) / 2 + 0.1), (0.06, H - belt, 0.12), M['trim']) for s in (-1, 1)]
-    grille = box('gr', (0, ground + 0.42, z1 + 0.005), (W * 0.5, 0.18, 0.02), M['trim'])
-    bumpers = [box('bf', (0, ground + 0.2, z1 - 0.02), (W * 0.96, 0.16, 0.08), M['trim'], bevel=0.02), box('br', (0, ground + 0.22, z0 + 0.02), (W * 0.96, 0.16, 0.08), M['trim'], bevel=0.02)]
-    wl = wheels([wb / 2, -wb / 2], W - 0.22, r)
-    lp = lamps(z1 - 0.01, z0 + 0.01, belt - 0.16, W / 2 - 0.25)
-    return [body, roof], [glass, grille] + pill + bumpers + wl, lp
+    # side profile of the lower body: rounded nose, sloping bonnet, short rounded tail
+    prof = [(z0 + 0.12, ground + 0.08), (z1 - 0.18, ground + 0.08), (z1 - 0.02, ground + 0.22), (z1, ground + 0.4), (z1 - 0.03, belt - 0.14),
+            (z1 - 0.12, belt - 0.05), (z1 - hood * 0.45, belt + 0.01), (z1 - hood, belt + 0.03),
+            (z0 + trunk, belt + 0.03), (z0 + trunk * 0.35, belt + 0.02), (z0 + 0.04, belt - 0.06), (z0, belt - 0.2), (z0 + 0.02, ground + 0.3)]
+    body = loft(name + '_lower', prof, W, M['body'], belt=belt - 0.3, crown=0.035, pinch=0.14, tumble=0.04)
+    # greenhouse: raked windscreen, curved roof line, rear window
+    zf, zr = z1 - hood, z0 + trunk
+    cab = [(zf, belt + 0.02), (zf - roof_front * 0.55, belt + (H - belt) * 0.7), (zf - roof_front, H - 0.05), (zr + roof_rear, H - 0.05),
+           (zr + roof_rear * 0.4, belt + (H - belt) * 0.65), (zr, belt + 0.02)]
+    glass = loft(name + '_glass', cab, W - 0.1, M['glass'], belt=belt, crown=0.03, pinch=0.05, tumble=0.16)
+    roof = loft(name + '_roof', [(zf - roof_front + 0.02, H - 0.07), (zf - roof_front - 0.06, H), (zr + roof_rear + 0.08, H), (zr + roof_rear - 0.01, H - 0.07)],
+                (W - 0.1) * (1 - 0.16) + 0.02, M['body'], belt=H - 0.2, crown=0.03, pinch=0.0, tumble=0.0)
+    det = [glass]
+    # pillars and window frames so the glass reads as separate windows
+    mid = (zf - roof_front + zr + roof_rear) / 2
+    for s in (-1, 1):
+        xw = s * ((W - 0.1) / 2 * (1 - 0.16 * 0.55) + 0.006)
+        det.append(box('bp', (xw, (belt + H) / 2, mid + 0.1), (0.02, H - belt - 0.05, 0.1), M['trim']))
+        det.append(box('mir', (s * (W / 2 + 0.03), belt + 0.1, zf - 0.1), (0.1, 0.09, 0.05), M['trim'], bevel=0.015))
+        det.append(box('sill', (s * (W / 2 - 0.01), ground + 0.12, 0), (0.03, 0.1, L * 0.62), M['trim']))
+        if clad: det.append(box('clad', (s * (W / 2 - 0.005), ground + 0.25, 0), (0.035, 0.3, L * 0.95), M['trim']))
+    det.append(box('gr', (0, ground + 0.42, z1 + 0.004), (W * 0.46, 0.16, 0.03), M['trim'], bevel=0.02))
+    det += [box('bf', (0, ground + 0.16, z1 - 0.06), (W * 0.92, 0.12, 0.1), M['trim'], bevel=0.03), box('br', (0, ground + 0.2, z0 + 0.05), (W * 0.92, 0.12, 0.1), M['trim'], bevel=0.03)]
+    det += wheels([wb / 2, -wb / 2], W - 0.24, r)
+    lp = lamps(z1 - 0.025, z0 + 0.025, belt - 0.12, W / 2 - 0.27)
+    return [body, roof], det, lp
 
 def bus(name, L=11.0, W=2.5, H=3.2):
     z0, z1 = -L / 2, L / 2
-    prof = [(z0, 0.35), (z1, 0.35), (z1, H - 0.15), (z1 - 0.15, H), (z0 + 0.1, H), (z0, H - 0.1)]
-    body = side_extrude(name + '_lower', prof, W, M['body'], 0.08)
+    prof = [(z0 + 0.1, 0.3), (z1 - 0.1, 0.3), (z1, 0.5), (z1 + 0.02, H - 0.35), (z1 - 0.12, H - 0.02), (z0 + 0.15, H), (z0, H - 0.2), (z0, 0.45)]
+    body = loft(name + '_lower', prof, W, M['body'], belt=H - 0.5, crown=0.06, pinch=0.04, tumble=0.0, slices=7)
     det = []
+    # side window band with black pillars, doors, front and rear glass
     for s in (-1, 1):
-        det.append(box('win', (s * (W / 2 + 0.005), 2.15, -0.2), (0.01, 1.05, L - 2.2), M['glass']))
-    det.append(box('ws', (0, 1.9, z1 + 0.005), (W - 0.2, 1.7, 0.01), M['glass']))
-    det.append(box('rw', (0, 2.35, z0 - 0.005), (W - 0.4, 0.8, 0.01), M['glass']))
-    det.append(box('door', (W / 2 + 0.006, 1.55, z1 - 1.3), (0.01, 2.3, 1.1), M['glass']))
-    det.append(box('door2', (W / 2 + 0.006, 1.55, -0.6), (0.01, 2.3, 1.1), M['glass']))
-    det.append(box('dest', (0, H - 0.35, z1 + 0.012), (1.6, 0.25, 0.01), M['sign']))
-    det += [box('bmp', (0, 0.45, z1 + 0.02), (W, 0.25, 0.06), M['trim']), box('bmp2', (0, 0.45, z0 - 0.02), (W, 0.25, 0.06), M['trim'])]
+        x = s * (W / 2 + 0.006)
+        det.append(box('win', (x, 2.2, -0.35), (0.012, 1.1, L - 2.4), M['glass']))
+        for k in range(8): det.append(box('pil', (s * (W / 2 + 0.012), 2.2, z0 + 1.4 + k * (L - 2.6) / 7), (0.012, 1.12, 0.1), M['trim']))
+        det.append(box('skirt', (s * (W / 2 + 0.004), 0.55, 0), (0.012, 0.3, L - 0.4), M['trim']))
+    det.append(box('ws', (0, 1.85, z1 + 0.025), (W - 0.18, 1.75, 0.012), M['glass']))
+    det.append(box('rw', (0, 2.35, z0 - 0.005), (W - 0.5, 0.8, 0.012), M['glass']))
+    for zd in (z1 - 1.25, -0.4): det.append(box('door', (W / 2 + 0.014, 1.5, zd), (0.012, 2.4, 1.15), M['glass']))
+    det.append(box('dest', (0, H - 0.3, z1 + 0.03), (1.7, 0.24, 0.012), M['sign']))
+    det.append(box('roofac', (0, H + 0.12, -1.0), (1.6, 0.24, 2.4), M['hub'], bevel=0.04))
+    det += [box('bmp', (0, 0.42, z1 + 0.03), (W, 0.24, 0.06), M['trim']), box('bmp2', (0, 0.42, z0 - 0.02), (W, 0.24, 0.06), M['trim'])]
+    for s in (-1, 1): det.append(box('mir', (s * (W / 2 + 0.25), 2.3, z1 + 0.1), (0.08, 0.35, 0.08), M['trim']))
     det += wheels([L / 2 - 2.3, -L / 2 + 2.9], W - 0.3, 0.5, 0.3)
-    lp = lamps(z1 + 0.01, z0 - 0.01, 0.75, W / 2 - 0.3, 0.35, 0.18)
+    lp = lamps(z1 + 0.035, z0 - 0.01, 0.75, W / 2 - 0.3, 0.35, 0.16)
     return [body], det, lp
 
 def truck(name, L=7.0, W=2.3):
-    cabin = side_extrude(name + '_cab', [(1.6, 0.45), (3.5, 0.45), (3.5, 2.3), (3.25, 2.7), (1.6, 2.7)], W, M['body'], 0.06)
+    cabin = loft(name + '_cab', [(1.6, 0.45), (3.45, 0.45), (3.52, 1.2), (3.5, 2.3), (3.25, 2.72), (1.6, 2.72)], W, M['body'], belt=1.4, crown=0.05, pinch=0.04, tumble=0.04, slices=7)
     boxb = box('cargo', (0, 1.85, -1.2), (W + 0.05, 2.6, 4.6), M['hub'], bevel=0.03)
-    det = [box('ws', (0, 2.2, 3.43), (W - 0.2, 0.75, 0.02), M['glass'])]
-    for s in (-1, 1): det.append(box('sw', (s * (W / 2 + 0.005), 2.15, 2.6), (0.01, 0.65, 1.0), M['glass']))
+    det = [box('ws', (0, 2.2, 3.47), (W - 0.24, 0.75, 0.02), M['glass'])]
+    for s in (-1, 1):
+        det.append(box('sw', (s * (W / 2 + 0.005), 2.15, 2.6), (0.01, 0.65, 1.0), M['glass']))
+        det.append(box('mir', (s * (W / 2 + 0.2), 2.2, 3.3), (0.06, 0.32, 0.06), M['trim']))
     det.append(box('chassis', (0, 0.55, -0.2), (W - 0.4, 0.3, 6.8), M['trim']))
     det += wheels([2.6, -1.0, -2.3], W - 0.25, 0.48, 0.3)
     det.append(boxb)
-    lp = lamps(3.51, -3.52, 0.8, W / 2 - 0.25)
+    lp = lamps(3.53, -3.52, 0.8, W / 2 - 0.25)
     return [cabin], det, lp
 
 def taxi(name):
     body, det, lp = car(name, 4.85, 1.85, 1.46, 0.95, 1.05, 0.8, 0.85, 0.55)
-    det.append(box('sign', (0, 1.58, 0.0), (0.45, 0.16, 0.22), M['sign'], bevel=0.03))
+    det.append(box('sign', (0, 1.56, 0.0), (0.45, 0.16, 0.22), M['sign'], bevel=0.03))
     return body, det, lp
 
 TYPES = {
     'sedan': lambda n: car(n, 4.85, 1.85, 1.45, 0.95, 1.05, 0.8, 0.85, 0.55),
-    'suv': lambda n: car(n, 4.7, 1.9, 1.72, 1.05, 0.95, 0.32, 0.7, 0.22, ground=0.24, r=0.37),
+    'suv': lambda n: car(n, 4.7, 1.9, 1.72, 1.05, 0.95, 0.32, 0.7, 0.22, ground=0.24, r=0.37, clad=True),
     'hatch': lambda n: car(n, 4.1, 1.78, 1.5, 0.95, 0.9, 0.22, 0.8, 0.28),
     'taxi': taxi,
     'bus': bus,

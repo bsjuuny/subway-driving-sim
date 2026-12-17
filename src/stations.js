@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { sweep, boxStrips, instancesAlong, indoor, indoorFlat } from './util.js';
 import { stationSign, doorHeader } from './textures.js';
 import { bendModule } from './modules.js';
+import { dressStation } from './stationDress.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const PH = 1.12;      // platform height above rail top
@@ -30,7 +31,7 @@ export function buildStation(scene, path, u0, u1, o, T, tier, mod, psdDoors = nu
   // floors, walls, ceiling, lighting, screen door frames, columns and track come from the baked module
   // the module's evenly spaced screen-door posts are dropped: posts are placed at the real door openings below
   const dropPosts = (name, x, y) => name === 's_doorframe' && (x === undefined || (Math.abs(x) > EDGE + 0.05 && Math.abs(x) < EDGE + 0.19 && y > PH + 0.1));
-  if (mod) G.add(bendModule(mod.gltf, path, u0, u1, mod.L, mod.mat, dropPosts));
+  if (mod) { G.add(bendModule(mod.gltf, path, u0, u1, mod.L, mod.mat, dropPosts)); dressStation(G, path, u0, u1, mod.L, o); }
   void mWall; void mFloor; void mCeil; void mTrackway; void mEdge; void mYellow; void mColumn; void mLight;
 
   // end walls with the tunnel opening
