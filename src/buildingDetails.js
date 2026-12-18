@@ -77,6 +77,7 @@ export function buildBuildingDetails(scene,city,terrain,density,uWin) {
     for(const row of list){const [x,,z,w,h,d]=row,large=w*h*d>40,key=`${Math.floor(x/120)}/${Math.floor(z/120)}/${large}`;if(!cells.has(key))cells.set(key,{rows:[],large});cells.get(key).rows.push(row);}
     for(const {rows,large} of cells.values()){
       const im=new THREE.InstancedMesh(cube,mat,rows.length);im.name='building-facade-geometry';
+      if (!large) im.userData.detailRange = density < 1 ? 300 : 450;
       rows.forEach(([x,y,z,w,h,d,a],i)=>{Q.setFromAxisAngle(new THREE.Vector3(0,1,0),a);M.compose(V.set(x,y,z),Q,new THREE.Vector3(w,h,d));im.setMatrixAt(i,M);});
       im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.receiveShadow=true;im.castShadow=large;im.userData.noReflect=!large;scene.add(im);
     }

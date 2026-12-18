@@ -85,6 +85,7 @@ body:not(.running) .hud{opacity:0;pointer-events:none}body.clean.running .hud{op
 
 #menu { max-height: calc(100dvh - 84px); overflow-y: auto; }
 #cabViewSettings { border: 0; padding: 0; margin: 0; min-width: 0; }
+#startupHint { flex-basis: 100%; color: var(--amber); font-size: 13px; }
 #cabViewSettings legend { font-size: 12px; margin-bottom: 6px; }
 .seat-row, .display-buttons { display: flex; align-items: center; gap: 6px; }
 .seat-row span { flex: 1; font-size: 12px; }

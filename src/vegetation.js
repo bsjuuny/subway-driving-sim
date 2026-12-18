@@ -66,12 +66,21 @@ export function buildDetailedTrees(scene,city,tier,assets=null) {
   const foliage=new THREE.MeshStandardMaterial({map:atlas,alphaMap:alpha,alphaTest:.45,side:THREE.DoubleSide,roughness:.94});
   const wood=new THREE.MeshStandardMaterial({map:bark,normalMap:photo?assets.get('tree_nor_gl.jpg'):null,color:0xc9c5b7,roughness:.98});
   const geometryCache=new Map();
+  const distantCrown = treeGeometry(0, 0, photo).crown;
   const m=new THREE.Matrix4(),q=new THREE.Quaternion(),r=rng(902),col=new THREE.Color();
   for(const [key,list] of groups){
     const [kind,detail]=key.split('/').map(Number),gkey=kind+'/'+detail;
     if(!geometryCache.has(gkey))geometryCache.set(gkey,treeGeometry(kind,detail,photo));
     const geo=geometryCache.get(gkey);
     const crown=new THREE.InstancedMesh(geo.crown,foliage,list.length),trunk=new THREE.InstancedMesh(geo.trunk,wood,list.length);
+    // At a distance foliage still defines the skyline. Branches and dense
+    // leaf clusters only need to be drawn near the current camera.
+    const range = tier === 'high' ? 400 : 280;
+    trunk.userData.detailRange = range;
+    if (detail > 0) {
+      crown.userData.detailRange = range;
+      crown.userData.distantGeometry = distantCrown;
+    }
     crown.name=`foliage-${key}`;trunk.name=`branches-${key}`;
     list.forEach(([x,y,z,h],i)=>{q.setFromAxisAngle(new THREE.Vector3(0,1,0),r()*6.28);const width=h*(.88+r()*.22);m.compose(new THREE.Vector3(x,y-.18,z),q,new THREE.Vector3(width,h,width));crown.setMatrixAt(i,m);trunk.setMatrixAt(i,m);col.setHSL(.23+r()*.06,photo?.12:.20+r()*.12,photo?.76+r()*.14:.36+r()*.11);crown.setColorAt(i,col);});
     for(const im of [crown,trunk]){im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.receiveShadow=true;im.castShadow=tier==='high'&&detail===2;im.userData.noReflect=true;scene.add(im);}

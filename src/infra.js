@@ -366,25 +366,76 @@ function buildTraffic(G, roads, tier, carsGltf) {
     cars.push({ poly, side, lane, u: (i + r() * 0.6) * poly.length / perLane, v: (type === 'bus' || type === 'truck' ? 11 : 13) + r() * 7, type });
   }
   const counts = {}; for (const c of cars) counts[c.type] = (counts[c.type] || 0) + 1;
-  const fleet = makeFleet(G, carsGltf, counts, tier);
-  const col = new THREE.Color();
+  const fleet = movingFleet(G, carsGltf, counts, tier);
   for (const c of cars) {
-    const f = fleet[c.type]; c.slot = f.used++;
     const list = BODY[c.type] || PAINT;
-    col.setHex(list[Math.floor(r() * list.length)]);
-    for (const p of f.parts) if (p.role === 'body') p.im.setColorAt(c.slot, col);
+    c.paint = new THREE.Color(list[Math.floor(r() * list.length)]);
   }
   const M = new THREE.Matrix4();
-  const update = (dt) => {
+  const update = (dt, eye) => {
     for (const k of cars) {
       const dir = k.side < 0 ? 1 : -1;            // west half southbound (+u), east half northbound (-u)
       k.u += dir * k.v * dt;
       if (k.u > k.poly.length - 5) k.u = 5; if (k.u < 5) k.u = k.poly.length - 5;
       k.poly.matrix(k.u, k.lane, 0, M, dir, 1, dir);
-      for (const p of fleet[k.type].parts) p.im.setMatrixAt(k.slot, M);
+      fleet.add(k, M, eye);
     }
-    for (const t in fleet) for (const p of fleet[t].parts) p.im.instanceMatrix.needsUpdate = true;
+    fleet.flush();
   };
   update(0);
   return { update };
+}
+
+// Keep moving traffic at every distance, but don't submit thousands of triangles
+// per car for vehicles only a few pixels wide. Pack both batches every frame.
+export function movingFleet(group, gltf, counts, tier) {
+  const near = makeFleet(group, gltf, counts, tier);
+  const distance = tier === 'high' ? 380 : tier === 'mid' ? 280 : 180;
+  const far = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial(),
+    Object.values(counts).reduce((sum, n) => sum + n, 0));
+  far.frustumCulled = false;
+  far.userData.noReflect = true;
+  far.count = 0;
+  group.add(far);
+  const bodies = Object.values(near);
+  for (const f of bodies) {
+    const box = new THREE.Box3();
+    for (const { im, role } of f.parts) {
+      if (role !== 'body') continue;
+      im.geometry.computeBoundingBox();
+      box.union(im.geometry.boundingBox);
+    }
+    f.bounds = new THREE.Matrix4().makeScale(...box.getSize(new THREE.Vector3()).toArray());
+    f.bounds.setPosition(box.getCenter(new THREE.Vector3()));
+  }
+  const pos = new THREE.Vector3(), proxy = new THREE.Matrix4();
+  let distant = 0;
+  const add = (car, matrix, eye) => {
+    const f = near[car.type];
+    if (eye && pos.setFromMatrixPosition(matrix).distanceToSquared(eye) > distance * distance) {
+      far.setMatrixAt(distant, proxy.multiplyMatrices(matrix, f.bounds));
+      far.setColorAt(distant++, car.paint);
+      return;
+    }
+    const slot = f.used++;
+    for (const { im, role } of f.parts) {
+      im.setMatrixAt(slot, matrix);
+      if (role === 'body') im.setColorAt(slot, car.paint);
+    }
+  };
+  const upload = (mesh, count) => {
+    mesh.count = count;
+    if (!count) return;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  };
+  const flush = () => {
+    upload(far, distant);
+    distant = 0;
+    for (const f of bodies) {
+      for (const { im } of f.parts) upload(im, f.used);
+      f.used = 0;
+    }
+  };
+  return { add, flush };
 }

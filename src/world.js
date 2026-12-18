@@ -145,23 +145,29 @@ export function buildWater(scene, T, tier, sunDir, city, terrain) {
   const ext = (x0, x1, span) => { if (!span) return; const sh = new THREE.Shape([new THREE.Vector2(x0, -span[0] + 6), new THREE.Vector2(x1, -span[0] + 6), new THREE.Vector2(x1, -span[1] - 6), new THREE.Vector2(x0, -span[1] - 6)]); shapes.push(sh); };
   ext(-14000, terrain.X0 + 2, terrain.west); ext(terrain.X1 - 2, 14000, terrain.east);
   const geo = new THREE.ShapeGeometry(shapes, 2);
-  let water, update;
+  // At sustained low frame rates, use the sky environment instead of drawing
+  // the whole scene again. Both water materials share the same shoreline.
+  const nm = T.waterNormals.clone(); nm.needsUpdate = true;
+  const simple = new THREE.MeshStandardMaterial({ color: 0x1a2a34, roughness: 0.06, metalness: 0.0, normalMap: nm, normalScale: new THREE.Vector2(0.28, 0.28), envMapIntensity: 1.4 });
+  const uv = geo.attributes.uv, p = geo.attributes.position;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / 28, p.getY(i) / 28);
+  let water;
   if (tier !== 'low') {
     water = new Water(geo, { textureWidth: tier === 'high' ? 768 : 384, textureHeight: tier === 'high' ? 768 : 384, waterNormals: T.waterNormals, sunDirection: sunDir.clone(),
       sunColor: 0xf4d9b1, waterColor: 0x243738, distortionScale: 1.0, fog: true, alpha: 1 });
     water.material.uniforms.size.value = 3.0;
-    update = (t) => { water.material.uniforms.time.value = t * 0.35; };
   } else {
-    const nm = T.waterNormals.clone(); nm.needsUpdate = true;
-    const mat = new THREE.MeshStandardMaterial({ color: 0x1a2a34, roughness: 0.06, metalness: 0.0, normalMap: nm, normalScale: new THREE.Vector2(0.28, 0.28), envMapIntensity: 1.4 });
-    // world-space tiling for the normal map
-    const uv = geo.attributes.uv, p = geo.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / 28, p.getY(i) / 28);
-    water = new THREE.Mesh(geo, mat);
-    update = (t) => { nm.offset.set(t * 0.004, t * 0.011); };
+    water = new THREE.Mesh(geo, simple);
   }
+  const original = water.material;
+  const update = (t, reduced) => {
+    water.material = reduced ? simple : original;
+    if (water.material === simple) nm.offset.set(t * 0.004, t * 0.011);
+    else original.uniforms.time.value = t * 0.35;
+  };
   water.rotation.x = -Math.PI / 2;
   scene.add(water);
-  return { water, update };
+  return { water, update, uniforms: original.uniforms };
 }
 
 // OpenStreetMap buildings: extruded footprints with procedural lit windows.
@@ -426,7 +432,7 @@ export function buildCity(scene, city, terrain, density, T = {}) {
     M4.makeRotationY(a).scale(new THREE.Vector3(7, 3.6, 5)).setPosition(x, y, z); cm.setMatrixAt(k++, M4);
     M4.makeRotationY(a).scale(new THREE.Vector3(3, 2.2, 3)).setPosition(x + Math.cos(a) * 6, y, z - Math.sin(a) * 6); cm.setMatrixAt(k++, M4);
   }
-  cm.count = k; cm.instanceMatrix.needsUpdate = true; cm.computeBoundingSphere(); cm.castShadow = true; cm.receiveShadow = true; scene.add(cm);
+  cm.count = k; cm.instanceMatrix.needsUpdate = true; cm.computeBoundingSphere(); cm.userData.noReflect = true; cm.receiveShadow = true; scene.add(cm);
   // balcony slabs and unit dividers
   const box = new THREE.BoxGeometry(1, 1, 1);
   for (const [list, shade] of [[slabs, 1.04], [fins, 0.96]]) {
@@ -438,7 +444,7 @@ export function buildCity(scene, city, terrain, density, T = {}) {
       M4.compose(new THREE.Vector3(x, y + ht / 2, z), q, new THREE.Vector3(len, ht, dep)); im.setMatrixAt(i, M4);
       im.setColorAt(i, cc.setRGB(tint[0] * shade, tint[1] * shade, tint[2] * shade));
     });
-    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = true; im.receiveShadow = true; scene.add(im);
+    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.userData.noReflect = true; im.receiveShadow = true; scene.add(im);
   }
   // sparse generic blocks beyond the mapped area
   buildBuildingDetails(scene, city, terrain, density, uWin);
@@ -508,7 +514,7 @@ export function buildMountains(scene) {
 }
 
 // Car light streams along the real expressways and other Han bridges.
-export function buildRiverside(scene, T, cars, city, terrain, path, carsGltf, makeFleet, tier) {
+export function buildRiverside(scene, T, cars, city, terrain, path, carsGltf, movingFleet, tier) {
   const group = new THREE.Group(); scene.add(group);
   const near = (x, z) => { for (let u = 0; u < path.length; u += 20) { const p = path.point(u); if (Math.hypot(p.x - x, p.z - z) < 60) return true; } return false; };
   const lanes = [];
@@ -565,12 +571,14 @@ export function buildRiverside(scene, T, cars, city, terrain, path, carsGltf, ma
   let fleet = null;
   if (useModels) {
     const counts = {}; for (const c of car) counts[c.type] = (counts[c.type] || 0) + 1;
-    fleet = makeFleet(group, carsGltf, counts, tier);
-    const paint = [0xf0f0ee, 0x121314, 0xa8acb0, 0x4a4e54, 0x6d1414, 0x1c3150, 0xdedede, 0x2c2d30], cc = new THREE.Color();
-    for (const c of car) { const f = fleet[c.type]; c.slot = f.used++; cc.setHex(c.type === 'taxi' ? 0xe98a3a : c.type === 'bus' ? (Math.random() < 0.5 ? 0x1f5fbf : 0x2f9a3e) : paint[Math.floor(Math.random() * paint.length)]);
-      for (const p of f.parts) if (p.role === 'body') p.im.setColorAt(c.slot, cc); }
+    fleet = movingFleet(group, carsGltf, counts, tier);
+    const paint = [0xf0f0ee, 0x121314, 0xa8acb0, 0x4a4e54, 0x6d1414, 0x1c3150, 0xdedede, 0x2c2d30];
+    for (const c of car) {
+      c.matrix = new THREE.Matrix4();
+      c.paint = new THREE.Color(c.type === 'taxi' ? 0xe98a3a : c.type === 'bus' ? (Math.random() < 0.5 ? 0x1f5fbf : 0x2f9a3e) : paint[Math.floor(Math.random() * paint.length)]);
+    }
   }
-  const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), Yax = new THREE.Vector3(0, 1, 0), V3 = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
+  const Q = new THREE.Quaternion(), Yax = new THREE.Vector3(0, 1, 0), V3 = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
   const at = (l, d, out) => {
     let k = 1, acc = 0;
     while (k < l.pts.length - 1) { const s = Math.hypot(l.pts[k][0] - l.pts[k - 1][0], l.pts[k][1] - l.pts[k - 1][1]); if (acc + s >= d) break; acc += s; k++; }
@@ -581,22 +589,24 @@ export function buildRiverside(scene, T, cars, city, terrain, path, carsGltf, ma
   };
   const tmp = [0, 0, 0, 0, 1];
   let frame = 0;
-  const update = (dt) => {
+  const update = (dt, eye) => {
     frame++;
     for (let i = 0; i < N; i++) {
       const c = car[i]; c.d += c.v * dt; if (c.d > c.l.len) c.d -= c.l.len;
-      if ((i + frame) % 2) continue;      // half the cars per frame keeps the cost down
+      if (frame > 1 && (i + frame) % 2) continue;
       at(c.l, c.d, tmp);
       // keep right: shift to the right of the direction of travel
       const rx = -tmp[4], rz = tmp[3], x = tmp[0] + rx * (c.off + c.l.w * 0.25), z = tmp[2] + rz * (c.off + c.l.w * 0.25);
       if (fleet) {
-        Q.setFromAxisAngle(Yax, Math.atan2(tmp[3], tmp[4])); M4.compose(V3.set(x, tmp[1], z), Q, ONE);
-        for (const p of fleet[c.type].parts) p.im.setMatrixAt(c.slot, M4);
+        Q.setFromAxisAngle(Yax, Math.atan2(tmp[3], tmp[4])); c.matrix.compose(V3.set(x, tmp[1], z), Q, ONE);
       } else { pos[i * 3] = x; pos[i * 3 + 1] = tmp[1] + 0.85; pos[i * 3 + 2] = z; }
     }
-    if (fleet) { for (const t in fleet) for (const p of fleet[t].parts) p.im.instanceMatrix.needsUpdate = true; }
+    if (fleet) {
+      for (const c of car) fleet.add(c, c.matrix, eye);
+      fleet.flush();
+    }
     else geo.attributes.position.needsUpdate = true;
   };
-  update(0.016); update(0.016);
+  update(0);
   return { update };
 }

@@ -16,7 +16,7 @@ import { makeTextures, usePhotoTextures } from './textures.js';
 import { buildSky, buildTerrain, buildWater, buildCity, buildTrees, buildMountains, buildRiverside, cutMask, PRESETS } from './world.js';
 import { buildRain, buildDroplets, makeWind } from './weather.js';
 import { buildPassengers } from './passengers.js';
-import { buildInfra, TRACK, makeFleet } from './infra.js';
+import { buildInfra, TRACK, movingFleet } from './infra.js';
 import { buildStation } from './stations.js';
 import { buildTrain, placeTrain, buildCab, makeTrainKit, doorOffsets, interiorLight } from './train.js';
 import { Run, notchLabel } from './sim.js';
@@ -103,7 +103,8 @@ async function main() {
   const lightAxes = () => { lightX.set(0, 1, 0).cross(sunDir).normalize(); lightY.copy(sunDir).cross(lightX).normalize(); };
   lightAxes();
   if (q.shadows) {
-    const s = sky.sun; s.castShadow = true; s.shadow.mapSize.set(tier === 'high' ? 4096 : 2048, tier === 'high' ? 4096 : 2048);
+    const s = sky.sun; s.castShadow = true;
+    s.shadow.mapSize.setScalar(tier === 'high' ? 2048 : 1024);
     Object.assign(s.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, near: 20, far: 1600 });
     shadowTexel = 220 / s.shadow.mapSize.x;
     s.shadow.bias = -0.0004; s.shadow.normalBias = 0.6;
@@ -116,16 +117,31 @@ async function main() {
   await frame(); progress(0.3, '강변 도시 짓는 중');
   const cityW = buildCity(scene, city, terrain, q.density, T);
   buildTrees(scene, city, tier, A);
-  const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), makeFleet, tier);
+  const riverside = buildRiverside(scene, T, q.riverCars, city, terrain, path, A.get('cars.gltf.json'), movingFleet, tier);
   const outdoor = scene.children.slice(outdoorFrom).filter((o) => !o.isLight);
+  // These static batches have world-space bounds. Test the nearest edge of
+  // each cell so a nearby building or tree never loses its detail early.
+  const detailCells = outdoor.filter(o => o.userData.detailRange).map(o => ({
+    mesh: o, geometry: o.geometry, castShadow: o.castShadow,
+    rangeSq: (o.boundingSphere.radius + o.userData.detailRange) ** 2,
+  }));
+  const updateDetail = eye => {
+    for (const { mesh, geometry, castShadow, rangeSq } of detailCells) {
+      const close = mesh.boundingSphere.center.distanceToSquared(eye) <= rangeSq;
+      const distant = mesh.userData.distantGeometry;
+      mesh.visible = close || !!distant;
+      if (distant) mesh.geometry = close ? geometry : distant;
+      mesh.castShadow = close && castShadow;
+    }
+  };
   // the river's mirror pass redraws the scene: leave out small things that barely show in it (trees, people, rain).
-  // It must run every frame: the mirror's texture matrix follows the camera, and a stale one makes reflections jump.
+  // While using the mirror it must run every frame, as its texture matrix follows the camera.
   // The mirror pass used to run from inside the main render (Water's onBeforeRender). With a multisampled
   // render target (mid/high quality) that switch in the middle of a pass resolved and invalidated the
   // half-drawn picture, so things drawn before the river (nearby cars) came out as see-through ghosts.
   // Now it runs on its own, once per frame, before the main render.
-  let reflect = () => {};
-  if (water.water.onBeforeRender && water.water.material.uniforms?.mirrorSampler) {
+  let reflect = () => {}, reducedReflections = false;
+  if (water.water.onBeforeRender && water.uniforms?.mirrorSampler) {
     const mirror = water.water.onBeforeRender.bind(water.water);
     water.water.onBeforeRender = () => {};
     let skip = null;
@@ -163,6 +179,8 @@ async function main() {
   const opp = buildTrain(scene, kit, { dest: '진접', tier });
   opp.group.visible = false;
   const cab = buildCab(kit, renderer.capabilities.getMaxAnisotropy()); scene.add(cab.group);
+  cab.group.userData.noReflect = true;
+  ichon.group.userData.noReflect = true;
   const head = new THREE.SpotLight(0xfff4e0, 0, 260, 0.34, 0.75, 1.5); scene.add(head, head.target);
   const rain = buildRain(scene, tier);
   const drops = buildDroplets(cab.group, tier);
@@ -174,7 +192,7 @@ async function main() {
     const P = sky.set(time, wet); ENV = { time, rain: wet, P, envBase: scene.environmentIntensity };
     lightAxes();
     cityW.uWin.value = P.win * (wet ? 1.15 : 1); cityW.uWinFar.value = P.win * 0.8; for (const m of infra.nightLit || []) m.emissiveIntensity = m.userData.lit * Math.min(1.6, P.win / 1.5);
-    const wu = water.water.material.uniforms;
+    const wu = water.uniforms;
     if (wu && wu.sunDirection) { wu.sunDirection.value.copy(sunDir); wu.sunColor.value.setHex(P.light.color); }
     run.rain = wet;
   };
@@ -205,6 +223,7 @@ async function main() {
   const cabAux = { light:true, paSelection:0 };
   const toast = (t) => { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 3200); };
   const run = new Run(R, (e, x) => {
+    if (e === 'mode') syncMode();
     if (e === 'joint') { shake.joint = 1; sound.joint(run.v); }
     if (e === 'arrive') { sound.chime(); setTimeout(showResult, 1600); }
     if (e === 'atc') sound.bell();
@@ -321,7 +340,7 @@ async function main() {
       if (!ctlDrag.moved) return;
       if (ctlDrag.name === 'ctl_mc') {
         const n = clamp(ctlDrag.notch + Math.round(dy / 20), -8, 4);
-        if (n !== (run.auto ? run.notch : run.request)) { run.command(n); sound.click(); syncMode(); }
+        if (n !== (run.auto ? run.notch : run.request)) { run.command(n); sound.click(); }
       } else if (ctlDrag.name === 'ctl_rev') {
         const r = clamp(ctlDrag.rev - Math.round(dy / 28), -1, 1);
         if (r !== run.rev) { run.setReverser(r); sound.click(); }
@@ -360,11 +379,11 @@ async function main() {
 
   const rates = [1, 2, 4];
   const setRate = (r) => { run.rate = r; $('btnRate').textContent = r + '×'; };
-  const toggleAuto = () => { run.setAuto(!run.auto); syncMode(); };
+  const toggleAuto = () => run.setAuto(!run.auto);
   const syncMode = () => { $('btnAuto').textContent = run.auto ? '자동 운전 중 · 끄기' : '직접 운전 중 · 자동'; $('btnAuto').classList.toggle('on', run.auto); document.body.classList.toggle('auto', run.auto); };
   const nextView = () => setView(views[(views.indexOf(view.mode) + 1) % views.length]);
   window.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+    if (e.defaultPrevented || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
     const k = e.code;
     if (!started) { if (k === 'Enter' || k === 'Space') { begin(true); e.preventDefault(); } return; }
     if (e.target.closest('#cabViewSettings button, #detailClose') && (k === 'Space' || k === 'Enter')) return;
@@ -402,10 +421,10 @@ async function main() {
     else if (k === 'KeyR') restart();
     else if (k === 'Escape') { if (detail) closeDetail(); else if (!$('cabPanel').hidden) togglePanel(false); else toggleMenu(); }
     else return;
-    syncMode(); e.preventDefault();
+    e.preventDefault();
   });
   $('btnAuto').onclick = toggleAuto;
-  const press = (fn) => (e) => { e.preventDefault(); if (!started) return; fn(); syncMode(); canvas.focus({ preventScroll: true }); };
+  const press = (fn) => (e) => { e.preventDefault(); if (!started) return; fn(); canvas.focus({ preventScroll: true }); };
   $('bPow').onclick = press(() => run.step(1));
   $('bBrk').onclick = press(() => run.step(-1));
   $('bNeu').onclick = press(() => run.command(0));
@@ -440,13 +459,16 @@ async function main() {
       case 'atcack': atcAck = 6; toast('ATC 경보 확인'); break;
       case 'bcast': announce('bcast'); break;
       case 'buzzer': sound.buzzer(); break;
-      case 'ato1': case 'ato2': if (!run.auto) { run.setAuto(true); toast('ATO 운전 — 열차가 스스로 달리고 세워요 (A 키로 끄기)'); } else toast('이미 ATO 운전 중이에요'); break;
+      case 'ato1': case 'ato2':
+        if (run.auto) toast('이미 ATO 운전 중이에요');
+        else if (run.setAuto(true)) toast('ATO 운전 — 열차가 스스로 달리고 세워요 (A 키로 끄기)');
+        break;
       case 'rev-1': run.setReverser(-1); break;
       case 'rev0': run.setReverser(0); break;
       case 'rev1': run.setReverser(1); break;
       default: run.sw(name);
     }
-    syncMode(); syncPanel();
+    syncPanel();
   };
   const announce = (kind) => {
     if (!run.sys.bat) { toast('방송 전원을 켜려면 배터리를 투입하세요'); return; }
@@ -555,7 +577,7 @@ async function main() {
   const lever = $('lever'), knob = $('knob');
   const levelToNotch = (y) => { const r = lever.getBoundingClientRect(); const t = clamp((y - r.top) / r.height); return Math.round(4 - t * 12); };
   let leverDrag = false;
-  const leverSet = (e) => { let n = levelToNotch(e.clientY); if (n < -7) n = -8; run.command(n); syncMode(); };
+  const leverSet = (e) => { let n = levelToNotch(e.clientY); if (n < -7) n = -8; run.command(n); };
   lever.addEventListener('pointerdown', (e) => { leverDrag = true; lever.setPointerCapture(e.pointerId); leverSet(e); });
   lever.addEventListener('pointermove', (e) => { if (leverDrag) leverSet(e); });
   lever.addEventListener('pointerup', () => { leverDrag = false; });
@@ -574,7 +596,7 @@ async function main() {
     run.eventsOn = !tutorial && $('evtChk').checked;
     setupDirection(); oppState.spawned = false; opp.group.visible = false;
     run.mode = tutorial ? 'tut' : challenge ? 'chal' : auto ? 'watch' : 'drive';
-    resetHorn(); sound.start(); run.challenge = challenge; run.reset(!auto && !tutorial && $('coldStart').checked); run.assist = challenge ? false : tutorial ? true : $('assist').checked; run.setAuto(auto); syncMode(); syncPanel();
+    resetHorn(); sound.start(); run.challenge = challenge; run.reset(!auto && !tutorial && $('coldStart').checked); run.assist = challenge ? false : tutorial ? true : $('assist').checked; run.setAuto(auto); syncPanel();
     tut.on = tutorial; tut.i = 0; document.body.classList.toggle('tut', tutorial); $('tut').hidden = !tutorial;
     document.body.classList.toggle('challenge', challenge); $('chal').hidden = !challenge;
     canvas.focus({ preventScroll: true });
@@ -594,7 +616,7 @@ async function main() {
     oppState.spawned = false; opp.group.visible = false; $('result').hidden = true;
     pax.setup([SS.start, SS.end, ...SS.others]); for (const st of [ichon, dongjak]) { st.psd.neg.update(null); st.psd.pos.update(null); }
     if (tut.on) { tut.i = 0; $('tut').hidden = false; }
-    syncMode(); syncPanel();
+    syncPanel();
   };
   // ------------------------------------------------------------ best records (kept on this device)
   const REC_KEY = 'l4.records.v1';
@@ -698,14 +720,15 @@ async function main() {
     if (!started || run.state === 'done') return '';
     const y = run.sys, c = run.conductor;
     if (run.cold && run.state === 'ready') {
-      if (!y.bat) return '① 배터리 투입 — 오른쪽 버튼판 운전자 쪽 줄, 첫째 초록 버튼 (G: 운전대 패널)';
-      if (!y.key) return '② 운전실 키를 돌리세요 — 방향제어기 오른쪽의 노란 열쇠';
-      if (y.panto < 1) return y.pantoCmd ? '판토그래프가 올라가는 중…' : '③ 판토그래프 상승 — 같은 줄의 둘째 초록 버튼';
-      if (!y.hscb) return '④ 주차단기 투입 — 오른쪽 버튼판 가운데 줄 초록 버튼';
+      if (!y.bat) return '① 게임 조작(G) → 기동 → 배터리 투입';
+      if (!y.key) return '② 게임 조작(G) → 기동 → 운전실 키';
+      if (y.panto < 1) return y.pantoCmd ? '판토그래프가 올라가는 중…' : '③ 게임 조작(G) → 기동 → 판토 상승';
+      if (y.supplySelection !== 'DC') return '④ 운전대 상단 왼쪽 교직 선택기를 DC로 맞추세요';
+      if (!y.hscb) return '④ 게임 조작(G) → 기동 → 주차단기 투입';
       if (y.siv < 1) return '보조전원 기동 중…';
-      if (!y.brakeTested) return y.mr < 600 ? `공기 압축 중… 주공기 ${Math.round(y.mr)} kPa (600 이상 필요)` : run.request > -7 ? '⑤ 제동 핸들을 B7로 (S 키를 여러 번)' : '⑤ 제동 시험 — 오른쪽 버튼판 안쪽 줄 노란 버튼';
-      if (y.pb) return '⑥ 주차제동 완해 — 주간제어기 앞쪽의 흰 버튼';
-      if (run.rev !== 1) return '⑦ 방향제어기를 전진으로 (3 키)';
+      if (!y.brakeTested) return y.mr < 600 ? `공기 압축 중… 주공기 ${Math.round(y.mr)} kPa (600 이상 필요)` : run.request > -7 ? '⑤ 제동 핸들을 B7로 (S 키를 여러 번)' : '⑤ 게임 조작(G) → 기동 → 제동 시험';
+      if (y.pb) return '⑥ 게임 조작(G) → 기동 → 주차제동 완해';
+      if (run.rev !== 1) return '⑦ 게임 조작(G) → 방향제어기 → 전진 (3 키)';
     }
     if (run.state === 'ready') {
       if (run.challenge) {
@@ -767,6 +790,10 @@ async function main() {
     }
     tutUpdate();
     const g = guideText(); $('hint').hidden = !g; if (g) $('hint').textContent = g;
+    // The panel covers the HUD hint on smaller screens.
+    const startupHint = $('startupHint');
+    startupHint.hidden = !(run.cold && run.state === 'ready' && g);
+    if (!startupHint.hidden && startupHint.textContent !== g) startupHint.textContent = g;
     if (g && innerWidth <= 720) $('coach').hidden = true;
     syncPanel();
     if (run.state === 'run' && run.v > 3 && !$('coach').hidden && performance.now() - (begin.shown || 0) > 6000) $('coach').hidden = true;
@@ -799,8 +826,7 @@ async function main() {
     const u = uOf(run.s);
     placeTrain(own, path, u, D.lat, D.dir);
     const passing = updateOpp(dt);
-    infra.update(dt * (started ? 1 : 0.6)); riverside.update(dt);
-    water.update(simTime);
+    water.update(simTime, reducedReflections);
     if (sky.sky.material.uniforms.time) sky.sky.material.uniforms.time.value = simTime;
 
     own.updateDoors(run.door);
@@ -853,7 +879,10 @@ async function main() {
     if(!cabAux.light)cab.uCab.value*=.22;
     // deep underground nothing of the open air can be seen: skip drawing it and refreshing the sun shadows
     const under = view.mode !== 'chase' && (camU < key.portal - 90 || camU > key.hillPortal + 90);
+    infra.update(dt * (started ? 1 : 0.6), eyeW);
+    riverside.update(dt, eyeW);
     showOutdoor(!under);
+    if (!under) updateDetail(eyeW);
     if (q.shadows) renderer.shadowMap.autoUpdate = !under;
     // reflections of the sky only where the sky is visible
     const open = view.mode === 'chase' ? 1 : amb > 0.7 && amb < 0.74 ? 0.15 : amb;
@@ -895,7 +924,7 @@ async function main() {
     // platform CCTV picture on the cab monitor (stations only, cab view, not on low quality)
     cctvTick++;
     const stHere = atStart ? SS.start : SS.end;
-    const showCctv = tier !== 'low' && view.mode === 'cab' && Math.abs(u - (stHere.u0 + stHere.u1) / 2) < 140;
+    const showCctv = !$('cabPanel').hidden && tier !== 'low' && view.mode === 'cab' && Math.abs(u - (stHere.u0 + stHere.u1) / 2) < 140;
     if (showCctv && cctvTick % 3 === 0) {
       const uf = atStart ? D.s0 : uOf(D.route.stopS);
       path.point(uf + 5 * D.dir, stHere.sgn * (EDGE_ + 1.0), 3.6, cctvCam.position);
@@ -906,7 +935,7 @@ async function main() {
       cab.group.visible = vis; renderer.shadowMap.autoUpdate = su;
     }
     cab.setCctv(showCctv ? cctvRT.texture : null, showCctv ? (stHere === SS.start ? D.from : D.to) : null);
-    reflect(camera);
+    if (!reducedReflections) reflect(camera);
     if (composer) composer.render(); else renderer.render(scene, camera);
   }
 
@@ -923,6 +952,9 @@ async function main() {
       if (bad >= 2 && scale > 0.55) { scale = Math.max(0.55, Math.round((scale - 0.1) * 100) / 100); bad = 0; calm = 8; }
       else if (good >= 3 && calm <= 0 && scale < 1) { scale = Math.min(1, Math.round((scale + 0.1) * 100) / 100); good = 0; }
       if (old !== scale) resize();
+      // Different thresholds avoid oscillating between the two water materials.
+      if (tier !== 'low' && old <= 0.7 && avg > 1 / 30) reducedReflections = true;
+      if (scale >= 0.9 && avg < 1 / 50) reducedReflections = false;
       slow = scale <= 0.56 && avg > 1 / 26 ? slow + 1 : 0;
       if (slow >= 4 && tier !== 'low' && det.auto && !perfHint) { perfHint = true; $('perf').hidden = false; }
       $('fps').textContent = `${Math.round(1 / avg)} fps · ${Math.round(baseDpr * scale * 100) / 100}×`;

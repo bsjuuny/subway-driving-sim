@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "build:web": "node build.mjs --web",
-    "test": "node test/sim.mjs",
+    "test": "node test/sim.mjs && node test/reverser.mjs && node test/door-buttons.mjs && node test/traffic.mjs",
     "serve": "cd dist && python3 -m http.server 8765"
   },
   "dependencies": {

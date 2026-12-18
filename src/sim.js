@@ -39,6 +39,7 @@ export class Run {
       pb: cold, head: !cold, wiper: false, light: true, brakeTested: !cold, eb: false,
     };
     this.rev = cold ? 0 : 1;
+    if (cold && this.auto) this.setAuto(false);
     // doors: per-car positions 0 (closed) .. 1 (open) on each side, and the platform screen doors
     const open = !cold;
     this.door = { L: new Float32Array(CARS), R: new Float32Array(CARS).fill(open ? 1 : 0), cmdL: 0, cmdR: open ? 1 : 0, tL: -9, tR: -9 };
@@ -89,7 +90,16 @@ export class Run {
     return null;
   }
   // ---------------------------------------------------------------- driver inputs
-  setAuto(on) { this.auto = on; if (!on) this.request = clamp(this.notch, -8, 4); this.events('mode'); }
+  setAuto(on) {
+    if (on && (this.rev !== 1 || (this.v > 0 && this.dir !== 1))) {
+      this.events('msg', '자동운전을 시작하려면 정차 후 방향제어기를 전진으로 맞춰 주세요');
+      return false;
+    }
+    this.auto = on;
+    if (!on) this.request = clamp(this.notch, -8, 4);
+    this.events('mode');
+    return true;
+  }
   command(n) {
     if (this.state === 'done') return;
     if (this.auto) this.setAuto(false);
@@ -119,7 +129,16 @@ export class Run {
     switch (name) {
       case 'baton': y.bat = true; break;
       case 'batoff': if (!need(this.v === 0, '정차 중에만 끌 수 있어요')) return; Object.assign(y, { bat: false, key: false, pantoCmd: false, hscb: false }); break;
-      case 'key': if (!need(y.bat, '배터리를 먼저 투입하세요')) return; if (y.key && !need(this.v === 0, '정차 중에만 끌 수 있어요')) return; y.key = !y.key; if (!y.key) { y.hscb = false; this.rev = 0; } break;
+      case 'key':
+        if (!need(y.bat, '배터리를 먼저 투입하세요')) return;
+        if (y.key && !need(this.v === 0, '정차 중에만 끌 수 있어요')) return;
+        y.key = !y.key;
+        if (!y.key) {
+          y.hscb = false;
+          this.rev = 0;
+          if (this.auto) this.setAuto(false);
+        }
+        break;
       case 'panup': if (!need(this.control, '배터리와 운전실 키를 먼저 켜세요')) return; y.pantoCmd = true; break;
       case 'pandn': y.pantoCmd = false; y.hscb = false; break;
       case 'supply':
@@ -304,7 +323,8 @@ export class Run {
     if (this.sys.pb && v > 0) a = Math.min(a, -1.0);
     if (!this.airOk && v > 0) a = Math.min(a, -0.9);       // brakes apply when air is lost
     if (v > 22.5) a = Math.min(a, -0.5);
-    if (v < 0.02 && a < 0 && req <= 0) a = 0;
+    // Keep braking until the single stop threshold below snaps the speed to zero.
+    if (v === 0 && a < 0 && req <= 0) a = 0;
     if (v === 0 && !powered) a = Math.min(a, 0);
     // jerk limit
     const jerk = req === -8 ? 3 : 1.4;
